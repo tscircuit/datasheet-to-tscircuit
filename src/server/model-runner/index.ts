@@ -10,12 +10,21 @@ export {
   restoreBestReportedModelCheckpoint,
   restoreLastPromotedModelCheckpoint,
 } from "./model-checkpoint"
-export { getBenchmarkApplicationPlan, getRequiredPowerPinLabels } from "./get-benchmark-application-plan"
 export {
+  getBenchmarkApplicationPlan,
+  getRequiredPowerPinLabels,
+  getStubComponentPins,
+} from "./get-benchmark-application-plan"
+export {
+  formatGroupedBenchmarkFailures,
   getRequiredPowerPreflightProbeName,
   getRequiredPowerProbeContractErrors,
   getUnpoweredRequiredPinErrors,
 } from "./preflight-benchmark-harnesses"
+export {
+  getModelExecutionRecoveryWarning,
+  normalizeModelExecutionErrorMessage,
+} from "./handle-model-execution-error"
 export { stripAnalogSimulationForStructuralCheck } from "./strip-analog-simulation-for-structural-check"
 export { preflightNgspice } from "./preflight-ngspice"
 export type {

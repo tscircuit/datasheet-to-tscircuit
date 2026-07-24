@@ -5,21 +5,28 @@ import { join, relative } from "node:path"
 import { getTypicalApplicationConnectivityErrors } from "@/server/job-artifact-validator"
 import { JobStore } from "@/server/job-store"
 import { ModelRunStore } from "@/server/model-run-store"
-import { writeServerIntegratedComponent } from "@/server/model-runner/attach-model-to-generated-component"
+import {
+  writeServerIntegratedComponent,
+  writeServerStructuralComponent,
+} from "@/server/model-runner/attach-model-to-generated-component"
 import {
   classifyFatalSimulationFailure,
   compareTimeShiftedResults,
   findSuspiciousBenchmarkConditioning,
+  formatGroupedBenchmarkFailures,
   getBenchmarkApplicationPlan,
   getFatalSimulationProcessFailure,
+  getModelExecutionRecoveryWarning,
   getRequiredPowerPinLabels,
   getRequiredPowerPreflightProbeName,
   getRequiredPowerProbeContractErrors,
+  getStubComponentPins,
   getUnpoweredRequiredPinErrors,
   isTransientAgentTransportFailure,
   modelUsesAbsoluteTime,
   ModelProcessStaleError,
   ModelWorkspaceIsolationError,
+  normalizeModelExecutionErrorMessage,
   parseModelManifest,
   preflightNgspice,
   restoreBestReportedModelCheckpoint,
@@ -85,6 +92,72 @@ test("benchmark preflight requires and validates a power probe for every require
       [probe_name],
     ),
   ).toEqual([])
+})
+
+test("server benchmark stubs expose unique semantic SPICE nodes and group repeated failures", () => {
+  expect(
+    getStubComponentPins({
+      component_source: "",
+      component_circuit_json: [
+        {
+          type: "source_port",
+          pin_number: 1,
+          name: "EN",
+          port_hints: ["EN", "pin1", "1"],
+        },
+        {
+          type: "source_port",
+          pin_number: 7,
+          name: "L2",
+          port_hints: ["L2", "pin7", "7"],
+        },
+        {
+          type: "source_port",
+          pin_number: 8,
+          name: "GND",
+          port_hints: ["GND", "pin8", "8"],
+        },
+        {
+          type: "source_port",
+          pin_number: 9,
+          name: "GND",
+          port_hints: ["GND", "pin9", "9"],
+        },
+      ],
+    }),
+  ).toEqual([
+    { component_pin: "pin1", spice_node: "EN" },
+    { component_pin: "pin7", spice_node: "L2" },
+    { component_pin: "pin8", spice_node: "P8" },
+    { component_pin: "pin9", spice_node: "P9" },
+  ])
+
+  const grouped = formatGroupedBenchmarkFailures([
+    { benchmark_file: "switching-a.circuit.tsx", error_message: "L2 is not mapped" },
+    { benchmark_file: "switching-b.circuit.tsx", error_message: "L2 is not mapped" },
+    { benchmark_file: "startup.circuit.tsx", error_message: "stimulus timing mismatch" },
+  ])
+  expect(grouped).toContain(
+    "2 benchmarks (switching-a.circuit.tsx, switching-b.circuit.tsx): L2 is not mapped",
+  )
+  expect(grouped.match(/L2 is not mapped/g)).toHaveLength(1)
+  expect(grouped).toContain("startup.circuit.tsx: stimulus timing mismatch")
+})
+
+test("provider quota failures preserve a concise recovery reason", () => {
+  const raw_error =
+    "tsci-agent exited with code 1: You exceeded your current quota, please check your plan and billing details."
+  expect(normalizeModelExecutionErrorMessage(raw_error)).toBe("The model provider quota is exhausted.")
+  const warning = getModelExecutionRecoveryWarning({
+    error_message: raw_error,
+    preserved_existing_output: true,
+  })
+  expect(warning).toBe(
+    "Additional SPICE refinement could not start because the model provider quota is exhausted. The previously published SPICE output was preserved unchanged.",
+  )
+  expect(warning).not.toContain("tsci-agent exited")
+  expect(warning).not.toContain("billing details")
+  expect(normalizeModelExecutionErrorMessage("ngspice failed to converge")).toBe("ngspice failed to converge")
 })
 
 test("strict setup inventory rejects omitted time-domain figures", async () => {
@@ -950,6 +1023,86 @@ test("server model wrapper overrides hardcoded component names for DUT selectors
     ])
   }
 })
+
+test.each([
+  [
+    "a component that ignores props",
+    `export default function Component() {
+  return <chip name="U1" footprint="soic8" pinLabels={{ pin1: "VBUS", pin2: "GND" }} />
+}
+`,
+  ],
+  [
+    "a component that overrides spread props",
+    `import type { ChipProps } from "tscircuit"
+const pinLabels = { pin1: "VBUS", pin2: "GND" } as const
+export default function Component(props: ChipProps<typeof pinLabels>) {
+  return <chip {...props} name="U1" footprint="soic8" pinLabels={pinLabels} />
+}
+`,
+  ],
+])(
+  "structural benchmark wrapper exposes DUT ports for %s",
+  async (_description, component_source) => {
+    const tmp_root = join(process.cwd(), "tmp")
+    await mkdir(tmp_root, { recursive: true })
+    const model_dir = await mkdtemp(join(tmp_root, "datasheet-structural-wrapper-"))
+    const output_dir = join(process.cwd(), "dist", relative(process.cwd(), model_dir))
+    try {
+      await Bun.write(join(model_dir, "component.circuit.tsx"), component_source)
+      await writeServerStructuralComponent({ model_dir })
+      await Bun.write(
+        join(model_dir, "index.circuit.tsx"),
+        `import Component from "./component-with-model.circuit"
+export default () => (
+  <board>
+    <Component name="DUT" />
+    <voltageprobe name="NAMED" connectsTo=".DUT > .VBUS" />
+    <voltageprobe name="PHYSICAL" connectsTo=".DUT > .pin1" />
+  </board>
+)
+`,
+      )
+      const build = Bun.spawn(
+        [
+          join(process.cwd(), "node_modules", ".bin", "tsci"),
+          "build",
+          "index.circuit.tsx",
+          "--ignore-warnings",
+          "--disable-pcb",
+          "--routing-disabled",
+          "--disable-parts-engine",
+        ],
+        { cwd: model_dir, stdout: "pipe", stderr: "pipe" },
+      )
+      const [exit_code, stdout, stderr] = await Promise.all([
+        build.exited,
+        new Response(build.stdout).text(),
+        new Response(build.stderr).text(),
+      ])
+      expect(exit_code, `${stdout}\n${stderr}`).toBe(0)
+      const circuit = (await Bun.file(join(output_dir, "index", "circuit.json")).json()) as Array<
+        Record<string, unknown>
+      >
+      expect(circuit.some((element) => element.type === "source_component" && element.name === "DUT")).toBe(
+        true,
+      )
+      expect(circuit.some((element) => element.type === "source_component" && element.name === "U1")).toBe(
+        false,
+      )
+      expect(
+        circuit.filter((element) => element.type === "source_port" && element.source_component_id),
+      ).not.toHaveLength(0)
+      expect(circuit.filter((element) => element.type === "source_error")).toEqual([])
+    } finally {
+      await Promise.all([
+        rm(model_dir, { recursive: true, force: true }),
+        rm(output_dir, { recursive: true, force: true }),
+      ])
+    }
+  },
+  90_000,
+)
 
 test("benchmark finalization cannot create model artifacts before the server lock", async () => {
   const job_dir = await mkdtemp(join(tmpdir(), "datasheet-model-prelock-"))

@@ -47,10 +47,30 @@ export async function writeServerIntegratedComponent(input: {
   )
   await Bun.write(
     join(input.model_dir, "component-with-model.circuit.tsx"),
-    `import { cloneElement, type ComponentProps, type ReactElement, type ReactNode } from "react"
+    getServerComponentWrapperSource({
+      spice_model: `(
+      <spicemodel
+        source={modelSource}
+        spicePinMapping={${JSON.stringify(spice_pin_mapping, null, 2)}}
+      />
+    )`,
+      model_source: input.model_source,
+    }),
+  )
+}
+
+export async function writeServerStructuralComponent(input: { model_dir: string }): Promise<void> {
+  await Bun.write(
+    join(input.model_dir, "component-with-model.circuit.tsx"),
+    getServerComponentWrapperSource(),
+  )
+}
+
+function getServerComponentWrapperSource(input?: { spice_model: string; model_source: string }): string {
+  return `import { cloneElement, type ComponentProps, type ReactElement, type ReactNode } from "react"
 import Component from "./component.circuit"
 
-const modelSource = ${JSON.stringify(input.model_source)}
+${input ? `const modelSource = ${JSON.stringify(input.model_source)}\n` : ""}
 export type ComponentWithModelProps = ComponentProps<typeof Component>
 type ModelElementProps = ComponentWithModelProps & { name?: string; spiceModel?: ReactNode }
 const renderComponent = Component as unknown as (
@@ -60,16 +80,10 @@ const renderComponent = Component as unknown as (
 export default function ComponentWithModel(props: ComponentWithModelProps) {
   return cloneElement(renderComponent(props), {
     ...props,
-    spiceModel: (
-      <spicemodel
-        source={modelSource}
-        spicePinMapping={${JSON.stringify(spice_pin_mapping, null, 2)}}
-      />
-    ),
+    ${input ? `spiceModel: ${input.spice_model},` : ""}
   })
 }
-`,
-  )
+`
 }
 
 function normalizeModelSource(source: string): string {

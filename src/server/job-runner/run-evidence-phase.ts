@@ -157,8 +157,11 @@ async function verifyEvidenceIndependently(
   }
 
   const getConsensusFailureDetails = (): string => {
-    const comparisons = valid_disagreements.map(
-      ({ attempt, primary_errors }) => `primary versus independent-${attempt}: ${primary_errors.join("; ")}`,
+    const comparisons: Array<{ label: string; errors: string[] }> = valid_disagreements.map(
+      ({ attempt, primary_errors }) => ({
+        label: `primary versus independent-${attempt}`,
+        errors: primary_errors,
+      }),
     )
     for (let left_index = 0; left_index < valid_disagreements.length; left_index += 1) {
       for (let right_index = left_index + 1; right_index < valid_disagreements.length; right_index += 1) {
@@ -167,13 +170,20 @@ async function verifyEvidenceIndependently(
         if (!left || !right) continue
         const errors = getPairwiseErrors(left.evidence, right.evidence)
         if (errors.length > 0) {
-          comparisons.push(
-            `independent-${left.attempt} versus independent-${right.attempt}: ${errors.join("; ")}`,
-          )
+          comparisons.push({
+            label: `independent-${left.attempt} versus independent-${right.attempt}`,
+            errors,
+          })
         }
       }
     }
-    return comparisons.join("; ")
+    const unique_facts = [...new Set(comparisons.flatMap(({ errors }) => errors))]
+    return (
+      `Comparison counts: ${comparisons
+        .map(({ label, errors }) => `${label} (${errors.length})`)
+        .join(", ")}. ` +
+      `Unique disputed facts: ${unique_facts.join("; ")}. Full extraction artifacts are retained for audit.`
+    )
   }
 
   const retainBestSupportedEvidence = async (): Promise<PrimaryEvidenceExtraction> => {
@@ -202,12 +212,15 @@ async function verifyEvidenceIndependently(
       (left, right) => left.disagreement_count - right.disagreement_count || left.index - right.index,
     )
     const selected = scored[0]!
-    const warning = (
+    const complete_warning =
       `Independent datasheet extractions did not fully agree. The best-supported ${selected.label} ` +
       `extraction was retained deterministically (${selected.disagreement_count} pairwise disagreement ` +
       `item(s)); verify the disputed footprint and application details before production use. ` +
       `Audit details: ${getConsensusFailureDetails()}`
-    ).slice(0, 8_000)
+    const warning =
+      complete_warning.length <= 3_000
+        ? complete_warning
+        : `${complete_warning.slice(0, 2_900)}… Full extraction artifacts are retained for audit.`
     await execution.addWarning(warning)
     execution.updateValidation({ evidence: "warning" })
     await execution.append(

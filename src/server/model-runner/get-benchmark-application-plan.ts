@@ -13,13 +13,45 @@ export function getStubComponentPins(input: {
 }): Array<{ component_pin: string; spice_node: string }> {
   const pins_by_number = new Map<number, { component_pin: string; spice_node: string }>()
   if (isCircuitJson(input.component_circuit_json)) {
+    const ports = input.component_circuit_json.flatMap((element) => {
+      if (element.type !== "source_port" || !("pin_number" in element)) return []
+      const port = element as unknown as Record<string, unknown>
+      const pin_number = port.pin_number
+      if (typeof pin_number !== "number" || !Number.isInteger(pin_number) || pin_number < 1) return []
+      const candidates = [
+        ...(typeof port.name === "string" ? [port.name] : []),
+        ...(Array.isArray(port.port_hints)
+          ? port.port_hints.filter((hint): hint is string => typeof hint === "string")
+          : []),
+      ].filter((candidate) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate) && !/^pin\d+$/i.test(candidate))
+      return [{ pin_number, candidates }]
+    })
+    const candidate_counts = new Map<string, number>()
+    for (const { candidates } of ports) {
+      for (const candidate of new Set(candidates.map((value) => value.toLowerCase()))) {
+        candidate_counts.set(candidate, (candidate_counts.get(candidate) ?? 0) + 1)
+      }
+    }
     for (const element of input.component_circuit_json) {
       if (element.type !== "source_port" || !("pin_number" in element)) continue
-      const pin_number = element.pin_number
+      const port = element as unknown as Record<string, unknown>
+      const pin_number = port.pin_number
       if (typeof pin_number !== "number" || !Number.isInteger(pin_number) || pin_number < 1) continue
+      const candidates = [
+        ...(typeof port.name === "string" ? [port.name] : []),
+        ...(Array.isArray(port.port_hints)
+          ? port.port_hints.filter((hint): hint is string => typeof hint === "string")
+          : []),
+      ]
+      const semantic_node = candidates.find(
+        (candidate) =>
+          /^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate) &&
+          !/^pin\d+$/i.test(candidate) &&
+          candidate_counts.get(candidate.toLowerCase()) === 1,
+      )
       pins_by_number.set(pin_number, {
         component_pin: `pin${pin_number}`,
-        spice_node: `P${pin_number}`,
+        spice_node: semantic_node ?? `P${pin_number}`,
       })
     }
   }

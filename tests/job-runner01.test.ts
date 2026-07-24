@@ -236,6 +236,20 @@ test("application agreement compares electrical semantics instead of agent-autho
       independent: {
         ...independently_cited,
         components: independently_cited.components.map((component) =>
+          component.reference === "C1"
+            ? { ...component, value: "1x 10 µF, 6.3 V, 0603 ceramic, ±20%" }
+            : component,
+        ),
+      },
+      target_part_number: "TPS63802",
+    }),
+  ).toEqual([])
+  expect(
+    getTypicalApplicationPlanAgreementErrors({
+      primary,
+      independent: {
+        ...independently_cited,
+        components: independently_cited.components.map((component) =>
           component.reference === "C1" ? { ...component, kind: "resistor" } : component,
         ),
       },
@@ -1600,6 +1614,8 @@ finishAgent()
   expect(job?.warnings?.join("\n")).toContain("independent-1 versus independent-2")
   expect(job?.warnings?.join("\n")).toContain("independent-2 versus independent-3")
   expect(job?.warnings?.join("\n")).toContain("independent-3 versus independent-4")
+  expect(job?.warnings?.join("\n")).toContain("Unique disputed facts")
+  expect(job?.warnings?.join("\n").length).toBeLessThanOrEqual(3_100)
   expect(
     await Bun.file(join(job_dir, "evidence-attempts/independent-4/component-evidence.json")).exists(),
   ).toBe(true)

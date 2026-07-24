@@ -68,6 +68,24 @@ export function getUnpoweredRequiredPinErrors(circuit_json: unknown, probe_names
   })
 }
 
+export function formatGroupedBenchmarkFailures(
+  failures: Array<{ benchmark_file: string; error_message: string }>,
+): string {
+  const files_by_error = new Map<string, string[]>()
+  for (const failure of failures) {
+    const files = files_by_error.get(failure.error_message) ?? []
+    files.push(failure.benchmark_file)
+    files_by_error.set(failure.error_message, files)
+  }
+  return [...files_by_error.entries()]
+    .map(([error_message, benchmark_files]) =>
+      benchmark_files.length === 1
+        ? `${benchmark_files[0]}: ${error_message}`
+        : `${benchmark_files.length} benchmarks (${benchmark_files.join(", ")}): ${error_message}`,
+    )
+    .join(" | ")
+}
+
 export async function preflightBenchmarkHarnesses(input: {
   model_run_id: string
   job_id: string
@@ -267,14 +285,15 @@ export async function preflightBenchmarkHarnesses(input: {
       const result = results.get(benchmark_file)
       return !result || result.exit_code !== 0 || !result.path
         ? [
-            `${benchmark_file}: ${
-              result?.error_message ?? "stub-model simulation did not produce Circuit JSON"
-            }`,
+            {
+              benchmark_file,
+              error_message: result?.error_message ?? "stub-model simulation did not produce Circuit JSON",
+            },
           ]
         : []
     })
     if (failures.length > 0) {
-      throw new Error(`Benchmark simulation preflight failed: ${failures.join(" | ")}`)
+      throw new Error(`Benchmark simulation preflight failed: ${formatGroupedBenchmarkFailures(failures)}`)
     }
     await input.append("system", "Every provisional benchmark harness completed stub-model simulation.\n")
   } finally {
