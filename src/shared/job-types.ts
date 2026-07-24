@@ -56,6 +56,8 @@ export interface JobProvenance {
 export interface Job {
   job_id: string
   file_name: string
+  /** Missing only on tasks persisted before provider selection became durable. */
+  use_openai?: boolean
   created_at: string
   completed_at?: string
   display_status: JobDisplayStatus
@@ -290,6 +292,8 @@ export interface ModelSelectedPreview {
 export interface ModelRun {
   model_run_id: string
   job_id: string
+  /** Missing only on runs persisted before provider selection became durable. */
+  use_openai?: boolean
   created_at: string
   updated_at: string
   completed_at?: string

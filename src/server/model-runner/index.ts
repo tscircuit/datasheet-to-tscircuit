@@ -11,6 +11,7 @@ export {
   restoreLastPromotedModelCheckpoint,
 } from "./model-checkpoint"
 export {
+  getBenchmarkApplicationErrors,
   getBenchmarkApplicationPlan,
   getRequiredPowerPinLabels,
   getStubComponentPins,
@@ -20,7 +21,10 @@ export {
   getRequiredPowerPreflightProbeName,
   getRequiredPowerProbeContractErrors,
   getUnpoweredRequiredPinErrors,
+  removeAmbiguousStimulusEdgePoints,
+  summarizeStimulusTransitions,
 } from "./preflight-benchmark-harnesses"
+export { executeValidationBuild } from "./validate-champion"
 export {
   getModelExecutionRecoveryWarning,
   normalizeModelExecutionErrorMessage,

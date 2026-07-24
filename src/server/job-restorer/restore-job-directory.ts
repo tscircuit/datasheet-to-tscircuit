@@ -141,6 +141,7 @@ export async function restoreJobDirectory(input: {
     job_id: input.job_id,
     job_dir: input.job_dir,
     file_name: typeof saved?.file_name === "string" ? saved.file_name : inferFileName(logs, input.job_id),
+    use_openai: typeof saved?.use_openai === "boolean" ? saved.use_openai : undefined,
     additional_instructions:
       typeof saved?.additional_instructions === "string" ? saved.additional_instructions : undefined,
     retry_source_job_id:

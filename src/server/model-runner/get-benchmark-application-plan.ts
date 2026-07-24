@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises"
+import type { AnyCircuitElement } from "circuit-json"
 import {
   getTypicalApplicationComponentValueErrors,
   getTypicalApplicationConnectivityErrors,
@@ -162,7 +163,20 @@ export function getBenchmarkApplicationPlan(plan: TypicalApplicationPlan): Appli
     components: plan.components.flatMap((component) => {
       const reference =
         component.reference.toLowerCase() === dut_reference.toLowerCase() ? "DUT" : component.reference
-      return required_references.has(reference.toLowerCase()) ? [{ ...component, reference }] : []
+      if (!required_references.has(reference.toLowerCase())) return []
+      if (reference === "DUT") {
+        // The generated component is authoritative for its own package/orderable suffix.
+        // Application figures often cite the package-neutral device code instead.
+        return [
+          {
+            ...component,
+            reference,
+            manufacturer_part_number: undefined,
+            footprint: undefined,
+          },
+        ]
+      }
+      return [{ ...component, reference }]
     }),
     connections,
   }
@@ -171,11 +185,42 @@ export function getBenchmarkApplicationPlan(plan: TypicalApplicationPlan): Appli
 export async function getBenchmarkApplicationErrors(
   plan: ApplicationConnectivityPlan,
   circuit_json_path: string,
+  options: { transparent_component_names?: string[] } = {},
 ): Promise<string[]> {
   const circuit_json: unknown = JSON.parse(await readFile(circuit_json_path, "utf8"))
   if (!isCircuitJson(circuit_json)) return ["benchmark build did not produce valid Circuit JSON"]
+  const transparent_names = new Set(
+    (options.transparent_component_names ?? []).map((name) => name.trim().toLowerCase()),
+  )
+  const transparent_component_ids = new Set(
+    circuit_json.flatMap((element) => {
+      if (element.type !== "source_component") return []
+      const record = element as unknown as Record<string, unknown>
+      return typeof record.name === "string" &&
+        transparent_names.has(record.name.toLowerCase()) &&
+        typeof record.source_component_id === "string"
+        ? [record.source_component_id]
+        : []
+    }),
+  )
+  const connectivity_circuit: AnyCircuitElement[] = [...circuit_json]
+  for (const component_id of transparent_component_ids) {
+    const port_ids = circuit_json.flatMap((element) => {
+      if (element.type !== "source_port") return []
+      const record = element as unknown as Record<string, unknown>
+      return record.source_component_id === component_id && typeof record.source_port_id === "string"
+        ? [record.source_port_id]
+        : []
+    })
+    if (port_ids.length !== 2) continue
+    connectivity_circuit.push({
+      type: "source_trace",
+      source_trace_id: `server_transparent_${component_id}`,
+      connected_source_port_ids: port_ids,
+    } as unknown as AnyCircuitElement)
+  }
   return [
-    ...getTypicalApplicationConnectivityErrors(plan, circuit_json),
+    ...getTypicalApplicationConnectivityErrors(plan, connectivity_circuit),
     ...getTypicalApplicationComponentValueErrors(plan, circuit_json),
   ]
 }

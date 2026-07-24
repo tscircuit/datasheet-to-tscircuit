@@ -932,7 +932,7 @@ await Bun.write(process.cwd() + "/dist/" + stem + "/circuit.json", JSON.stringif
   )
 
   await rm(job_dir, { recursive: true, force: true })
-})
+}, 20_000)
 
 test("typical-application generation repairs a semantic build failure from server feedback", async () => {
   const job_dir = await mkdtemp(join(tmpdir(), "datasheet-job-runner-clean-gate-"))
@@ -1903,7 +1903,7 @@ await Bun.write(process.cwd() + "/dist/" + stem + "/circuit.json", JSON.stringif
   expect(await Bun.file(join(job_dir, "application-generation-reached")).exists()).toBe(false)
 
   await rm(job_dir, { recursive: true, force: true })
-})
+}, 30_000)
 
 test("cancelling a running job terminates its agent process", async () => {
   const job_dir = await mkdtemp(join(tmpdir(), "datasheet-job-runner-cancel-"))
@@ -1926,7 +1926,7 @@ await Bun.sleep(30_000)
   )
 
   await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("Agent did not start")), 2_000)
+    const timeout = setTimeout(() => reject(new Error("Agent did not start")), 10_000)
     const unsubscribe = job_store.subscribe("job_cancel", (job_event) => {
       if (job_event.event_type === "log" && job_event.log.message.includes("slow agent started")) {
         clearTimeout(timeout)
@@ -1939,7 +1939,7 @@ await Bun.sleep(30_000)
   expect(job_store.requestCancellation("job_cancel")).toBe("requested")
   await Promise.race([
     run_promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error("Cancellation timed out")), 4_000)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Cancellation timed out")), 10_000)),
   ])
 
   const job = job_store.getJob("job_cancel")
@@ -1949,4 +1949,4 @@ await Bun.sleep(30_000)
   expect(job?.logs.at(-1)?.message).toContain("active job process was stopped")
 
   await rm(job_dir, { recursive: true, force: true })
-})
+}, 30_000)

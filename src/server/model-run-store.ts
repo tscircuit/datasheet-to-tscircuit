@@ -29,6 +29,7 @@ export interface CreateModelRunInput {
   model_run_id: string
   job_id: string
   model_dir: string
+  use_openai?: boolean
   effort_multiplier: number
   base_effort_ms: number
 }
@@ -53,6 +54,7 @@ export type ModelRunUpdate = Partial<
     | "manifest"
     | "validation"
     | "model_card"
+    | "use_openai"
   >
 >
 
@@ -91,6 +93,7 @@ function getPublicModelRun(record: ModelRunRecord): ModelRun {
   return {
     model_run_id: record.model_run_id,
     job_id: record.job_id,
+    use_openai: record.use_openai,
     created_at: record.created_at,
     updated_at: record.updated_at,
     completed_at: record.completed_at,
@@ -129,6 +132,7 @@ export class ModelRunStore {
       model_run_id: input.model_run_id,
       job_id: input.job_id,
       model_dir: input.model_dir,
+      use_openai: input.use_openai ?? false,
       created_at: now,
       updated_at: now,
       status: "queued",
@@ -167,6 +171,7 @@ export class ModelRunStore {
     const record: ModelRunRecord = {
       ...input.model_run,
       model_dir: input.model_dir,
+      use_openai: input.model_run.use_openai,
       status: was_active ? "failed" : input.model_run.status,
       is_complete: was_active ? true : input.model_run.is_complete,
       has_errors: was_active ? true : input.model_run.has_errors,

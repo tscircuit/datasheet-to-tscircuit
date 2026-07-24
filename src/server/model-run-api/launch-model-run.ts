@@ -2,9 +2,7 @@ import { join } from "node:path"
 import { runModel } from "../model-runner"
 import { handleModelExecutionError } from "../model-runner/handle-model-execution-error"
 import { ModelExecution } from "../model-runner/model-execution"
-import { ModelRunApiContext } from "./model-run-api-context"
-import { createModelRun } from "./create-model-run"
-import { getModelRun } from "./get-model-run"
+import type { ModelRunApiContext } from "./model-run-api-context"
 
 export async function launchModelRun(
   input: { job_id: string; job_dir: string; effort_multiplier: number },
@@ -21,6 +19,7 @@ export async function launchModelRun(
     model_run_id,
     job_id: input.job_id,
     model_dir: join(input.job_dir, "spice"),
+    use_openai: context.use_openai,
     effort_multiplier: input.effort_multiplier,
     base_effort_ms,
   })
@@ -28,6 +27,7 @@ export async function launchModelRun(
     stream: "system",
     message: `Created a ${input.effort_multiplier}× SPICE behavioral-model run validated with ngspice. Evidence setup, component waiting, and benchmark locking are untimed; effort applies only to refinement.\n`,
   })
+  const execution_context = { ...context, use_openai: context.use_openai ?? false }
   const runner = context.run_model ?? runModel
   const recoverUnexpectedFailure = async (error: unknown) => {
     const model_run = context.model_run_store.getModelRun(model_run_id)
@@ -39,14 +39,16 @@ export async function launchModelRun(
       job_dir: input.job_dir,
       model_dir: join(input.job_dir, "spice"),
       cancellation_signal,
-      context,
+      context: execution_context,
     })
     await handleModelExecutionError(error, execution).catch(() => undefined)
   }
   try {
-    void runner({ model_run_id }, context).catch(recoverUnexpectedFailure)
+    void runner({ model_run_id }, execution_context).catch(recoverUnexpectedFailure)
   } catch (error) {
     void recoverUnexpectedFailure(error)
   }
-  return context.model_run_store.getModelRun(model_run_id)!
+  const current_run = context.model_run_store.getModelRun(model_run_id)
+  if (!current_run) throw new Error(`Model run ${model_run_id} disappeared immediately after launch`)
+  return current_run
 }

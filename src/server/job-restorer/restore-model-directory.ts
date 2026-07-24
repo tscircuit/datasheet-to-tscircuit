@@ -55,6 +55,7 @@ export async function restoreModelDirectory(input: {
   const model_run: ModelRun = {
     model_run_id: typeof saved?.model_run_id === "string" ? saved.model_run_id : `restored-${input.job_id}`,
     job_id: input.job_id,
+    use_openai: typeof saved?.use_openai === "boolean" ? saved.use_openai : undefined,
     created_at:
       typeof saved?.created_at === "string" ? saved.created_at : directory_stat.birthtime.toISOString(),
     updated_at: typeof saved?.updated_at === "string" ? saved.updated_at : directory_stat.mtime.toISOString(),
