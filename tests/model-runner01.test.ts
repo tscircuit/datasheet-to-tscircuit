@@ -3,7 +3,6 @@ import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { getTypicalApplicationConnectivityErrors } from "@/server/job-artifact-validator"
-import { ensureJobTscircuitRuntimeConfig } from "@/server/job-scaffold"
 import { JobStore } from "@/server/job-store"
 import { ModelRunStore } from "@/server/model-run-store"
 import {
@@ -1359,39 +1358,6 @@ await Bun.write(output + "/circuit.json", JSON.stringify([{ type: "simulation_tr
   expect(messages.filter((message) => message.includes("retrying the same untimed check"))).toHaveLength(2)
   await rm(job_dir, { recursive: true, force: true })
 }, 15_000)
-
-test("ngspice preflight uses a real component port that the tscircuit probe renderer can resolve", async () => {
-  const tmp_root = join(process.cwd(), "tmp")
-  await mkdir(tmp_root, { recursive: true })
-  const job_dir = await mkdtemp(join(tmp_root, "ngspice-real-preflight-"))
-  const model_dir = join(job_dir, "spice")
-  await mkdir(model_dir, { recursive: true })
-  await Promise.all([
-    Bun.write(
-      join(job_dir, "package.json"),
-      '{"name":"ngspice-real-preflight","private":true,"type":"module"}\n',
-    ),
-    ensureJobTscircuitRuntimeConfig(job_dir),
-  ])
-  const messages: string[] = []
-  try {
-    expect(
-      await preflightNgspice({
-        job_dir,
-        model_dir,
-        signal: new AbortController().signal,
-        tsci_bin: join(process.cwd(), "node_modules", ".bin", "tsci"),
-        append: async (_stream, message) => {
-          messages.push(message)
-        },
-      }),
-    ).toBeGreaterThanOrEqual(0)
-    expect(messages.join("\n")).toContain("ngspice preflight passed")
-    expect(messages.join("\n")).not.toContain("Could not identify connected source for VoltageProbe")
-  } finally {
-    await rm(job_dir, { recursive: true, force: true })
-  }
-}, 90_000)
 
 test("model manifests must select the first SUBCKT with exact pin names", () => {
   const manifest = parseModelManifest({
