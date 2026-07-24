@@ -421,3 +421,131 @@ test("benchmark locks warn about copied response digitization without withholdin
   expect(warnings[0]).toContain("independently digitize each datasheet figure")
   await rm(job_dir, { recursive: true, force: true })
 })
+
+test("benchmark locks warn about near-identical response shapes without withholding output", async () => {
+  const job_dir = await mkdtemp(join(tmpdir(), "datasheet-benchmark-near-duplicate-response-"))
+  const model_dir = join(job_dir, "spice")
+  await Promise.all([
+    mkdir(join(model_dir, "benchmarks"), { recursive: true }),
+    mkdir(join(model_dir, "evidence", "curves"), { recursive: true }),
+  ])
+  await Promise.all([
+    Bun.write(join(model_dir, "benchmarks", "pfm.circuit.tsx"), benchmarkSource),
+    Bun.write(join(model_dir, "benchmarks", "pwm.circuit.tsx"), benchmarkSource),
+    Bun.write(join(model_dir, "evidence", "curves", "pfm.csv"), "x,y\n0,0\n1,1\n2,0\n"),
+    Bun.write(join(model_dir, "evidence", "curves", "pwm.csv"), "x,y\n0,2\n1,4\n2,2\n"),
+    Bun.write(
+      join(model_dir, "benchmarks.json"),
+      JSON.stringify({
+        version: 1,
+        locked_at: new Date().toISOString(),
+        benchmarks: ["pfm", "pwm"].map((id, index) => ({
+          id,
+          title: id.toUpperCase(),
+          source: { page: 10 + index },
+          critical: true,
+          weight: 1,
+          tolerance: 0.1,
+          reference_file: `evidence/curves/${id}.csv`,
+          result_file: `results/champion/${id}.csv`,
+          simulation: {
+            kind: "transient_voltage",
+            x_axis: "time_ms",
+            probe_name: "VOUT",
+            dut_spice_node: "OUT",
+          },
+        })),
+      }),
+    ),
+  ])
+
+  const warnings = await validateBenchmarkSuiteForLock(model_dir)
+  expect(warnings).toHaveLength(1)
+  expect(warnings[0]).toContain("near-identical normalized shape")
+  await rm(job_dir, { recursive: true, force: true })
+})
+
+test("benchmark locks warn about copied channel images without withholding output", async () => {
+  const job_dir = await mkdtemp(join(tmpdir(), "datasheet-benchmark-duplicate-channel-image-"))
+  const model_dir = join(job_dir, "spice")
+  const source = benchmarkSource.replace(
+    '<voltageprobe name="VOUT" connectsTo="DUT.pin2" />',
+    '<voltageprobe name="VOUT" connectsTo="DUT.pin2" />\n      <voltageprobe name="PG" connectsTo="DUT.pin2" />',
+  )
+  await Promise.all([
+    mkdir(join(model_dir, "benchmarks"), { recursive: true }),
+    mkdir(join(model_dir, "evidence", "curves", "startup"), { recursive: true }),
+    mkdir(join(model_dir, "evidence", "figures", "startup"), { recursive: true }),
+  ])
+  await Promise.all([
+    Bun.write(join(model_dir, "benchmarks", "startup.circuit.tsx"), source),
+    Bun.write(join(model_dir, "evidence", "curves", "startup", "vout.csv"), "x,y\n0,0\n1,1\n2,2\n"),
+    Bun.write(join(model_dir, "evidence", "curves", "startup", "pg.csv"), "x,y\n0,0\n1,0\n2,1\n"),
+    Bun.write(join(model_dir, "evidence", "figures", "startup.png"), referencePng),
+    Bun.write(join(model_dir, "evidence", "figures", "startup", "vout.png"), referencePng),
+    Bun.write(join(model_dir, "evidence", "figures", "startup", "pg.png"), referencePng),
+    Bun.write(
+      join(model_dir, "benchmarks.json"),
+      JSON.stringify({
+        version: 2,
+        locked_at: new Date().toISOString(),
+        benchmarks: [
+          {
+            id: "startup",
+            title: "Startup",
+            source: {
+              page: 10,
+              figure: "Figure 10-1",
+              image: "evidence/figures/startup.png",
+              channel_count: 2,
+            },
+            critical: true,
+            weight: 1,
+            tolerance: 0.1,
+            series: [
+              {
+                id: "vout",
+                title: "Output voltage",
+                role: "response",
+                quantity: "voltage",
+                unit: "V",
+                weight: 1,
+                source_image: "evidence/figures/startup/vout.png",
+                reference_file: "evidence/curves/startup/vout.csv",
+                result_file: "results/champion/startup/vout.csv",
+                simulation: {
+                  kind: "transient_voltage",
+                  x_axis: "time_ms",
+                  probe_name: "VOUT",
+                  dut_spice_node: "OUT",
+                },
+              },
+              {
+                id: "pg",
+                title: "Power good",
+                role: "response",
+                quantity: "voltage",
+                unit: "V",
+                weight: 1,
+                source_image: "evidence/figures/startup/pg.png",
+                reference_file: "evidence/curves/startup/pg.csv",
+                result_file: "results/champion/startup/pg.csv",
+                simulation: {
+                  kind: "transient_voltage",
+                  x_axis: "time_ms",
+                  probe_name: "PG",
+                  dut_spice_node: "OUT",
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    ),
+  ])
+
+  const warnings = await validateBenchmarkSuiteForLock(model_dir, { require_source_images: true })
+  expect(warnings.filter((warning) => warning.includes("complete figure"))).toHaveLength(2)
+  expect(warnings.some((warning) => warning.includes("same channel image"))).toBe(true)
+  await rm(job_dir, { recursive: true, force: true })
+})

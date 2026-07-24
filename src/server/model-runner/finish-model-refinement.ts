@@ -1,9 +1,10 @@
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
+import { isModelEvidenceQualityWarning } from "@/shared/model-warnings"
 import { verifyBenchmarkLock } from "../model-benchmark-lock"
 import { attachModelToGeneratedComponent } from "./attach-model-to-generated-component"
 import { createUnverifiedFallbackModel } from "./create-unverified-fallback-model"
-import { markModelCardAsUnverified } from "./model-checkpoint"
+import { markModelCardAsUnverified, markModelCardWithEvidenceWarning } from "./model-checkpoint"
 import type { ModelExecution } from "./model-execution"
 import type { ModelRefinementState } from "./model-refinement-state"
 import { updateServerProgress } from "./model-run-state"
@@ -14,6 +15,12 @@ export async function finishModelRefinement(
 ): Promise<void> {
   execution.stopBudgetMonitor()
   if (state.isValidationComplete && state.final_champion && state.final_validation) {
+    const current_warnings =
+      execution.context.model_run_store.getModelRun(execution.model_run_id)?.warnings ?? execution.warnings
+    const has_evidence_quality_warnings = current_warnings.some(isModelEvidenceQualityWarning)
+    const published_model_card = has_evidence_quality_warnings
+      ? markModelCardWithEvidenceWarning(state.final_champion.model_card)
+      : state.final_champion.model_card
     await verifyBenchmarkLock(execution.model_dir, state.benchmark_lock)
     await rm(join(execution.model_dir, "validation-feedback.md"), { force: true })
     await attachModelToGeneratedComponent({
@@ -28,13 +35,17 @@ export async function finishModelRefinement(
     )
     await execution.append(
       "system",
-      "SPICE model complete. Every locked benchmark passed verified simulation.\n",
+      has_evidence_quality_warnings
+        ? "SPICE simulation complete. Every locked benchmark passed, but datasheet evidence-quality warnings prevent an independent accuracy claim.\n"
+        : "SPICE model complete. Every locked benchmark passed verified simulation.\n",
     )
     updateServerProgress(
       {
         model_run_id: execution.model_run_id,
         phase: "complete",
-        message: "Every locked benchmark passed server-verified simulation",
+        message: has_evidence_quality_warnings
+          ? "Verified simulation completed with datasheet evidence warnings"
+          : "Every locked benchmark passed server-verified simulation",
         update: {
           iteration: state.final_champion.iteration,
           benchmark: {
@@ -62,7 +73,7 @@ export async function finishModelRefinement(
       model_source: state.final_champion.model_source,
       manifest: state.final_champion.manifest,
       validation: state.final_validation,
-      model_card: state.final_champion.model_card,
+      model_card: published_model_card,
     })
     return
   }

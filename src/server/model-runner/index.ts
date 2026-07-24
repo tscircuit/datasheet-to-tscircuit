@@ -24,7 +24,7 @@ export {
   removeAmbiguousStimulusEdgePoints,
   summarizeStimulusTransitions,
 } from "./preflight-benchmark-harnesses"
-export { executeValidationBuild } from "./validate-champion"
+export { executeValidationBuild, runValidationTaskPool } from "./validate-champion"
 export {
   getModelExecutionRecoveryWarning,
   normalizeModelExecutionErrorMessage,

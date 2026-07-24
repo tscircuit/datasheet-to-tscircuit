@@ -85,6 +85,10 @@ export async function readCurrentLock(
         throw new Error(`Benchmark ${record.id} source.image must be a valid PNG graph crop`)
       }
     }
+    const full_image = record.source_image
+      ? files.find((file) => file.file === record.source_image)?.content
+      : undefined
+    const channel_image_labels = new Map<string, string>()
     for (const series of record.series) {
       if (!series.source_image) continue
       const image = files.find((file) => file.file === series.source_image)?.content
@@ -93,9 +97,27 @@ export async function readCurrentLock(
           `Benchmark ${record.id} series ${series.id} source_image must be a valid PNG channel crop`,
         )
       }
+      const image_hash = hashContent(image)
+      if (record.series.length > 1 && full_image && image_hash === hashContent(full_image)) {
+        warnings.push(
+          `Evidence quality: ${record.id}/${series.id} reuses the complete figure as its channel crop. The output remains available, but inspect the full figure because this channel image was not independently cropped.`,
+        )
+      }
+      const previous_channel = channel_image_labels.get(image_hash)
+      if (previous_channel) {
+        warnings.push(
+          `Evidence quality: ${record.id}/${series.id} and ${previous_channel} use the same channel image. The output remains available, but the individual channel evidence is duplicated.`,
+        )
+      } else {
+        channel_image_labels.set(image_hash, `${record.id}/${series.id}`)
+      }
     }
   }
-  return { benchmark_ids: records.map((record) => record.id).sort(), files, warnings }
+  return {
+    benchmark_ids: records.map((record) => record.id).sort(),
+    files,
+    warnings: [...new Set(warnings)],
+  }
 }
 
 export async function writeTextAtomically(file_path: string, text: string): Promise<void> {

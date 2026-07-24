@@ -42,8 +42,14 @@ export class ModelExecution {
 
   async addWarning(message: string): Promise<void> {
     const warning = message.trim()
-    if (!warning || this.warnings.includes(warning)) return
-    this.warnings = [...this.warnings, warning]
+    if (!warning) return
+    const persisted_warnings =
+      this.context.model_run_store.getModelRun(this.model_run_id)?.warnings ?? this.warnings
+    if (persisted_warnings.includes(warning)) {
+      this.warnings = persisted_warnings
+      return
+    }
+    this.warnings = [...persisted_warnings, warning]
     this.context.model_run_store.updateModelRun(this.model_run_id, { warnings: this.warnings })
     await this.append("system", `Warning: ${warning}\n`)
   }

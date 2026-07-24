@@ -31,6 +31,7 @@ import {
   removeAmbiguousStimulusEdgePoints,
   restoreBestReportedModelCheckpoint,
   restoreLastPromotedModelCheckpoint,
+  runValidationTaskPool,
   runModel,
   shiftLiteralPulseDelays,
   shiftNamedResistorResistance,
@@ -52,6 +53,26 @@ import {
   buildModelSetupPrompt,
 } from "@/server/model-scaffold"
 import { scoreSeriesPoints } from "@/server/model-scorer/score-single-model-benchmark"
+
+test("validation task pools report one task error and continue the remaining benchmarks", async () => {
+  const completed: number[] = []
+  const warnings: string[] = []
+  await runValidationTaskPool({
+    tasks: [1, 2, 3],
+    concurrency: 2,
+    signal: new AbortController().signal,
+    run: async (task) => {
+      if (task === 2) throw new Error("canonical DUT current pin L1 is forced directly")
+      completed.push(task)
+    },
+    on_error: async (_task, error) => {
+      warnings.push(error instanceof Error ? error.message : String(error))
+    },
+  })
+
+  expect(completed.sort()).toEqual([1, 3])
+  expect(warnings).toEqual(["canonical DUT current pin L1 is forced directly"])
+})
 
 test("benchmark preflight requires and validates a power probe for every required DUT pin", () => {
   const power_pins = getRequiredPowerPinLabels([
@@ -1708,10 +1729,7 @@ console.log("simulation ok")
   })
 
   const waiting_for_component = new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(
-      () => reject(new Error("Model run did not wait for the component")),
-      10_000,
-    )
+    const timeout = setTimeout(() => reject(new Error("Model run did not wait for the component")), 10_000)
     const unsubscribe = model_run_store.subscribe("model_1", (event) => {
       if (event.event_type !== "log" && event.model_run.status === "waiting_for_component") {
         clearTimeout(timeout)
@@ -2155,7 +2173,7 @@ await Bun.sleep(30_000)
   expect(recovered_run?.elapsed_time_ms).toBeGreaterThanOrEqual(900)
   expect(recovered_run?.elapsed_time_ms).toBeLessThan(1_250)
   expect(recovered_run?.error_message).toBeUndefined()
-  expect(recovered_run?.warnings?.join("\n")).toContain("every benchmark could be verified")
+  expect(recovered_run?.warnings?.join("\n")).toContain("model-card.md")
 
   await rm(job_dir, { recursive: true, force: true })
 }, 10_000)
