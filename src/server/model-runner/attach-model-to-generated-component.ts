@@ -1,28 +1,17 @@
 import { copyFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { ModelManifest } from "@/shared/job-types"
+import { isCircuitJson, selectPreferredComponentCircuitJson } from "../component-circuit-json"
 import type { JobStore } from "../job-store"
 
-export function isCircuitJson(value: unknown): value is import("circuit-json").AnyCircuitElement[] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (element) => typeof element === "object" && element !== null && typeof element.type === "string",
-    )
-  )
-}
+export { isCircuitJson } from "../component-circuit-json"
 
 export function selectPublishedComponentCircuitJson(input: {
   existing: unknown
   integrated: unknown
+  recovered?: unknown[]
 }): import("circuit-json").AnyCircuitElement[] | undefined {
-  const existing = isCircuitJson(input.existing) ? input.existing : undefined
-  const integrated = isCircuitJson(input.integrated) ? input.integrated : undefined
-  const integrated_has_pcb = integrated?.some((element) => element.type.startsWith("pcb_"))
-  const existing_has_pcb = existing?.some((element) => element.type.startsWith("pcb_"))
-  if (integrated_has_pcb) return integrated
-  if (existing_has_pcb) return existing
-  return integrated ?? existing
+  return selectPreferredComponentCircuitJson(input.integrated, input.existing, ...(input.recovered ?? []))
 }
 
 export async function attachModelToGeneratedComponent(input: {
@@ -38,15 +27,23 @@ export async function attachModelToGeneratedComponent(input: {
     copyFile(original_component, join(input.job_dir, "component.circuit.tsx")),
     copyFile(join(input.model_dir, "model.lib"), join(input.job_dir, "model.lib")),
   ])
-  const [component_code, circuit_json_value] = await Promise.all([
-    readFile(integrated_component, "utf8"),
-    readFile(join(input.job_dir, "dist", "spice", "component-with-model", "circuit.json"), "utf8")
-      .then((text) => JSON.parse(text))
-      .catch(() => undefined),
-  ])
+  const [component_code, circuit_json_value, durable_component_circuit_json, built_component_circuit_json] =
+    await Promise.all([
+      readFile(integrated_component, "utf8"),
+      readFile(join(input.job_dir, "dist", "spice", "component-with-model", "circuit.json"), "utf8")
+        .then((text) => JSON.parse(text))
+        .catch(() => undefined),
+      readFile(join(input.job_dir, "component.circuit.json"), "utf8")
+        .then((text) => JSON.parse(text))
+        .catch(() => undefined),
+      readFile(join(input.job_dir, "dist", "index", "circuit.json"), "utf8")
+        .then((text) => JSON.parse(text))
+        .catch(() => undefined),
+    ])
   const circuit_json = selectPublishedComponentCircuitJson({
     existing: input.job_store.getJob(input.job_id)?.circuit_json,
     integrated: circuit_json_value,
+    recovered: [durable_component_circuit_json, built_component_circuit_json],
   })
   input.job_store.updateJob(input.job_id, {
     component_code,

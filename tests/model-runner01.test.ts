@@ -46,6 +46,7 @@ import {
   validateManifestAgainstModel,
 } from "@/server/model-runner"
 import {
+  attachModelToGeneratedComponent,
   writeServerIntegratedComponent,
   writeServerStructuralComponent,
 } from "@/server/model-runner/attach-model-to-generated-component"
@@ -138,6 +139,45 @@ test("SPICE attachment cannot replace a PCB-capable component preview with a PCB
       integrated_with_pcb,
     ),
   ).toBe(true)
+})
+
+test("SPICE attachment recovers a missing in-memory PCB preview from the authoritative component build", async () => {
+  const job_dir = await mkdtemp(join(tmpdir(), "datasheet-model-pcb-recovery-"))
+  const model_dir = join(job_dir, "spice")
+  await Promise.all([
+    mkdir(join(job_dir, "dist", "index"), { recursive: true }),
+    mkdir(join(job_dir, "dist", "spice", "component-with-model"), { recursive: true }),
+    mkdir(model_dir, { recursive: true }),
+  ])
+  const integrated = [
+    { type: "source_component", source_component_id: "component" },
+    { type: "simulation_spice_subcircuit", source_component_id: "component" },
+  ]
+  const component_with_pcb = [
+    { type: "source_component", source_component_id: "component" },
+    { type: "pcb_component", source_component_id: "component" },
+    { type: "pcb_smtpad", pcb_smtpad_id: "pad1" },
+  ]
+  await Promise.all([
+    Bun.write(join(model_dir, "component-with-model.circuit.tsx"), "export default () => <chip />\n"),
+    Bun.write(join(model_dir, "component.circuit.tsx"), "export default () => <chip />\n"),
+    Bun.write(join(model_dir, "model.lib"), ".subckt DUT A B\n.ends DUT\n"),
+    Bun.write(
+      join(job_dir, "dist", "spice", "component-with-model", "circuit.json"),
+      JSON.stringify(integrated),
+    ),
+    Bun.write(join(job_dir, "dist", "index", "circuit.json"), JSON.stringify(component_with_pcb)),
+  ])
+  const job_store = new JobStore()
+  job_store.createJob({ job_id: "job_1", job_dir, file_name: "component.pdf" })
+  job_store.updateJob("job_1", { circuit_json: integrated as never })
+
+  await attachModelToGeneratedComponent({ job_id: "job_1", job_dir, model_dir, job_store })
+
+  expect(job_store.getJob("job_1")?.circuit_json?.some((element) => element.type === "pcb_component")).toBe(
+    true,
+  )
+  await rm(job_dir, { recursive: true, force: true })
 })
 
 test("benchmark preflight requires and validates a power probe for every required DUT pin", () => {

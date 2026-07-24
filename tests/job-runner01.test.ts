@@ -830,6 +830,11 @@ await Bun.write(process.cwd() + "/dist/" + stem + "/circuit.json", JSON.stringif
   expect(await Bun.file(join(job_dir, "component.circuit.tsx")).text()).toBe(
     await Bun.file(join(job_dir, "index.circuit.tsx")).text(),
   )
+  expect(
+    JSON.parse(await Bun.file(join(job_dir, "component.circuit.json")).text()).some(
+      (element: { type?: string }) => element.type === "pcb_smtpad",
+    ),
+  ).toBe(true)
   expect(job?.typical_application_code).toContain('from "./index.circuit"')
   expect(job?.circuit_json?.[0]?.type).toBe("source_component")
   expect(job?.typical_application_circuit_json?.[0]?.type).toBe("source_component")
