@@ -221,14 +221,9 @@ function buildSimulationCircuitJson(input: {
   const raw_times = input.vectors.find((vector) => vector.name.toLowerCase() === "time")?.values
   if (!raw_times) throw new Error("ngspice transient raw data has no time vector")
   const sample_count =
-    Math.floor(
-      (parameters.stop_seconds - parameters.start_seconds) / parameters.step_seconds + 1e-9,
-    ) + 1
+    Math.floor((parameters.stop_seconds - parameters.start_seconds) / parameters.step_seconds + 1e-9) + 1
   const output_times = Array.from({ length: sample_count }, (_, index) =>
-    Math.min(
-      parameters.stop_seconds,
-      parameters.start_seconds + index * parameters.step_seconds,
-    ),
+    Math.min(parameters.stop_seconds, parameters.start_seconds + index * parameters.step_seconds),
   )
   const last_output_time = output_times.at(-1)
   if (last_output_time === undefined || last_output_time < parameters.stop_seconds) {
