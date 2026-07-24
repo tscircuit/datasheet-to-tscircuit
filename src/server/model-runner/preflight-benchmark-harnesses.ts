@@ -35,6 +35,21 @@ import {
   type ValidationBuildResult,
 } from "./validate-champion"
 
+export interface BenchmarkHarnessPreflightFailure {
+  benchmark_file: string
+  error_message: string
+}
+
+export class BenchmarkHarnessPreflightError extends Error {
+  readonly failures: BenchmarkHarnessPreflightFailure[]
+
+  constructor(failures: BenchmarkHarnessPreflightFailure[]) {
+    super(`Benchmark simulation preflight failed: ${formatGroupedBenchmarkFailures(failures)}`)
+    this.name = "BenchmarkHarnessPreflightError"
+    this.failures = failures
+  }
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
@@ -348,7 +363,7 @@ export async function preflightBenchmarkHarnesses(input: {
         : []
     })
     if (failures.length > 0) {
-      throw new Error(`Benchmark simulation preflight failed: ${formatGroupedBenchmarkFailures(failures)}`)
+      throw new BenchmarkHarnessPreflightError(failures)
     }
     await input.append("system", "Every provisional benchmark harness completed stub-model simulation.\n")
   } finally {

@@ -1578,7 +1578,7 @@ finishAgent()
   await rm(job_dir, { recursive: true, force: true })
 })
 
-test("three-way geometry disagreement publishes the best-supported output with warnings", async () => {
+test("unresolved geometry disagreement retains primary evidence and publishes a concise warning", async () => {
   const job_dir = await mkdtemp(join(tmpdir(), "datasheet-job-runner-no-consensus-"))
   await Bun.write(join(job_dir, "datasheet.pdf"), "fake datasheet")
   const agent_path = join(job_dir, "no-consensus-agent")
@@ -1611,11 +1611,18 @@ finishAgent()
   expect(job?.validation?.evidence).toBe("warning")
   expect(job?.error_message).toBeUndefined()
   expect(job?.warnings?.join("\n")).toContain("did not fully agree")
-  expect(job?.warnings?.join("\n")).toContain("independent-1 versus independent-2")
-  expect(job?.warnings?.join("\n")).toContain("independent-2 versus independent-3")
-  expect(job?.warnings?.join("\n")).toContain("independent-3 versus independent-4")
-  expect(job?.warnings?.join("\n")).toContain("Unique disputed facts")
-  expect(job?.warnings?.join("\n").length).toBeLessThanOrEqual(3_100)
+  expect(job?.warnings?.join("\n")).toContain("primary extraction was retained")
+  expect(job?.warnings?.join("\n")).toContain("Disputed checks")
+  expect(job?.warnings?.join("\n").length).toBeLessThanOrEqual(1_500)
+  expect(
+    JSON.parse(await Bun.file(join(job_dir, "component-evidence.json")).text()).footprint.pads[0].width,
+  ).toBe(0.6)
+  expect(await Bun.file(join(job_dir, "evidence-consensus-audit.txt")).text()).toContain(
+    "independent-3 versus independent-4",
+  )
+  expect(await Bun.file(join(job_dir, "evidence-consensus-audit.txt")).text()).toContain(
+    "Unique disputed facts",
+  )
   expect(
     await Bun.file(join(job_dir, "evidence-attempts/independent-4/component-evidence.json")).exists(),
   ).toBe(true)

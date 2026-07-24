@@ -129,6 +129,44 @@ test("server-owned benchmark locks reject tolerance and evidence tampering", asy
   await rm(job_dir, { recursive: true, force: true })
 })
 
+test("benchmark locks preserve and validate server-owned evidence-only exclusions", async () => {
+  const job_dir = await mkdtemp(join(tmpdir(), "datasheet-benchmark-exclusion-lock-"))
+  const model_dir = join(job_dir, "spice")
+  await createLockedFixture(model_dir)
+  await Promise.all([
+    Bun.write(
+      join(model_dir, "benchmark-draft.json"),
+      JSON.stringify({ version: 2, benchmarks: [{ id: "transfer" }, { id: "bad-stimulus" }] }),
+    ),
+    Bun.write(
+      join(model_dir, "benchmark-exclusions.json"),
+      JSON.stringify({
+        version: 1,
+        excluded_at: new Date().toISOString(),
+        excluded: [
+          {
+            benchmark_id: "bad-stimulus",
+            reasons: ["stimulus does not match its digitized channel"],
+          },
+        ],
+      }),
+    ),
+  ])
+
+  const lock = await createOrVerifyBenchmarkLock(model_dir)
+  expect(lock.files.some(({ file }) => file === "benchmark-exclusions.json")).toBe(true)
+  await expect(verifyBenchmarkLock(model_dir, lock)).resolves.toMatchObject({
+    benchmark_ids: ["transfer"],
+  })
+
+  const exclusions = JSON.parse(await Bun.file(join(model_dir, "benchmark-exclusions.json")).text())
+  exclusions.excluded[0].reasons = ["weakened after locking"]
+  await Bun.write(join(model_dir, "benchmark-exclusions.json"), JSON.stringify(exclusions))
+  await expect(verifyBenchmarkLock(model_dir, lock)).rejects.toThrow("no longer matches")
+
+  await rm(job_dir, { recursive: true, force: true })
+})
+
 test("benchmark locks reject synthetic channels and non-transient definitions", async () => {
   const job_dir = await mkdtemp(join(tmpdir(), "datasheet-benchmark-contract-"))
   const model_dir = join(job_dir, "spice")

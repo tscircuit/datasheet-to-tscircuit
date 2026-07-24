@@ -156,7 +156,7 @@ async function verifyEvidenceIndependently(
     return first
   }
 
-  const getConsensusFailureDetails = (): string => {
+  const getConsensusFailureAudit = (): { details: string; disputed_checks: string[] } => {
     const comparisons: Array<{ label: string; errors: string[] }> = valid_disagreements.map(
       ({ attempt, primary_errors }) => ({
         label: `primary versus independent-${attempt}`,
@@ -178,62 +178,45 @@ async function verifyEvidenceIndependently(
       }
     }
     const unique_facts = [...new Set(comparisons.flatMap(({ errors }) => errors))]
-    return (
-      `Comparison counts: ${comparisons
-        .map(({ label, errors }) => `${label} (${errors.length})`)
-        .join(", ")}. ` +
-      `Unique disputed facts: ${unique_facts.join("; ")}. Full extraction artifacts are retained for audit.`
-    )
+    const disputed_checks = [
+      ...new Set(
+        unique_facts.map((fact) =>
+          fact
+            .replace(/\s+differs:.*$/i, "")
+            .replace(/\s+disagrees:.*$/i, "")
+            .trim(),
+        ),
+      ),
+    ]
+    return {
+      disputed_checks,
+      details:
+        `Comparison counts: ${comparisons
+          .map(({ label, errors }) => `${label} (${errors.length})`)
+          .join(", ")}. ` +
+        `Unique disputed facts: ${unique_facts.join("; ")}. Full extraction artifacts are retained for audit.`,
+    }
   }
 
-  const retainBestSupportedEvidence = async (): Promise<PrimaryEvidenceExtraction> => {
-    const primary_as_independent: IndependentEvidence = {
-      component_evidence: primary_evidence.component_evidence,
-      footprint_plan: primary_evidence.footprint_plan,
-      application_plan: primary_evidence.typical_application_plan,
-    }
-    const candidates = [
-      { label: "primary", evidence: primary_as_independent },
-      ...valid_disagreements.map(({ attempt, evidence }) => ({
-        label: `independent-${attempt}`,
-        evidence,
-      })),
-    ]
-    const scored = candidates.map((candidate, index) => ({
-      ...candidate,
-      index,
-      disagreement_count: candidates.reduce(
-        (total, other) =>
-          total + (other === candidate ? 0 : getPairwiseErrors(candidate.evidence, other.evidence).length),
-        0,
-      ),
-    }))
-    scored.sort(
-      (left, right) => left.disagreement_count - right.disagreement_count || left.index - right.index,
-    )
-    const selected = scored[0]!
-    const complete_warning =
-      `Independent datasheet extractions did not fully agree. The best-supported ${selected.label} ` +
-      `extraction was retained deterministically (${selected.disagreement_count} pairwise disagreement ` +
-      `item(s)); verify the disputed footprint and application details before production use. ` +
-      `Audit details: ${getConsensusFailureDetails()}`
+  const retainPrimaryWithConsensusWarning = async (): Promise<PrimaryEvidenceExtraction> => {
+    const audit = getConsensusFailureAudit()
+    await Bun.write(join(execution.job_dir, "evidence-consensus-audit.txt"), `${audit.details}\n`)
+    const shown_checks = audit.disputed_checks.slice(0, 12)
     const warning =
-      complete_warning.length <= 3_000
-        ? complete_warning
-        : `${complete_warning.slice(0, 2_900)}… Full extraction artifacts are retained for audit.`
+      `Independent datasheet extractions did not fully agree after ${valid_disagreements.length} valid verification attempts. ` +
+      "The intrinsically valid primary extraction was retained because no independent value achieved consensus; the output remains available, but disputed footprint and application details are unverified. " +
+      `Disputed checks: ${shown_checks.join(", ")}${
+        audit.disputed_checks.length > shown_checks.length
+          ? `, and ${audit.disputed_checks.length - shown_checks.length} more`
+          : ""
+      }. Full details are in evidence-consensus-audit.txt and the retained extraction artifacts.`
     await execution.addWarning(warning)
     execution.updateValidation({ evidence: "warning" })
     await execution.append(
       "system",
-      `Evidence consensus remained split; continuing with ${selected.label} as the medoid candidate and publishing the uncertainty as a warning.\n`,
+      "Evidence consensus remained split; retaining the intrinsically valid primary extraction instead of promoting an unconfirmed medoid candidate, and publishing the uncertainty as a warning.\n",
     )
-    if (selected.index === 0) return primary_evidence
-    const selected_attempt = valid_disagreements[selected.index - 1]!
-    return promoteIndependentConsensus({
-      execution,
-      independently_verified: selected_attempt.evidence,
-      attempt: selected_attempt.attempt,
-    })
+    return primary_evidence
   }
 
   const retainPrimaryWithoutIndependentVerification = async (
@@ -292,7 +275,7 @@ async function verifyEvidenceIndependently(
         )
         continue
       }
-      if (valid_disagreements.length > 0) return retainBestSupportedEvidence()
+      if (valid_disagreements.length > 0) return retainPrimaryWithConsensusWarning()
       return retainPrimaryWithoutIndependentVerification(
         `independent extraction could not complete after ${attempt} attempt(s): ${reason}`,
       )
@@ -387,7 +370,7 @@ async function verifyEvidenceIndependently(
       return promoted
     }
     if (valid_disagreements.length >= max_valid_disagreements) {
-      return retainBestSupportedEvidence()
+      return retainPrimaryWithConsensusWarning()
     }
 
     independent_retry_feedback =
@@ -408,7 +391,7 @@ async function verifyEvidenceIndependently(
     )
   }
 
-  if (valid_disagreements.length > 0) return retainBestSupportedEvidence()
+  if (valid_disagreements.length > 0) return retainPrimaryWithConsensusWarning()
   return retainPrimaryWithoutIndependentVerification(
     `no valid independent verification was produced after ${max_extraction_attempts} attempt(s)${last_retryable_error ? `: ${last_retryable_error}` : ""}`,
   )

@@ -9,6 +9,7 @@ import { ModelRunStore } from "@/server/model-run-store"
 import {
   classifyFatalSimulationFailure,
   compareTimeShiftedResults,
+  excludeFailedBenchmarkHarnesses,
   executeValidationBuild,
   findSuspiciousBenchmarkConditioning,
   formatGroupedBenchmarkFailures,
@@ -33,6 +34,7 @@ import {
   restoreLastPromotedModelCheckpoint,
   runValidationTaskPool,
   runModel,
+  selectPublishedComponentCircuitJson,
   shiftLiteralPulseDelays,
   shiftNamedResistorResistance,
   streamModelProcess,
@@ -72,6 +74,70 @@ test("validation task pools report one task error and continue the remaining ben
 
   expect(completed.sort()).toEqual([1, 3])
   expect(warnings).toEqual(["canonical DUT current pin L1 is forced directly"])
+})
+
+test("failed benchmark harnesses become evidence-only while valid harnesses remain executable", async () => {
+  const model_dir = await mkdtemp(join(tmpdir(), "datasheet-model-benchmark-exclusions-"))
+  try {
+    await mkdir(join(model_dir, "benchmarks"), { recursive: true })
+    await Promise.all([
+      Bun.write(
+        join(model_dir, "benchmarks.json"),
+        JSON.stringify({
+          version: 2,
+          locked_at: new Date().toISOString(),
+          benchmarks: [{ id: "valid-a" }, { id: "bad-b" }, { id: "valid-c" }],
+        }),
+      ),
+      Bun.write(join(model_dir, "benchmarks", "valid-a.circuit.tsx"), "valid a"),
+      Bun.write(join(model_dir, "benchmarks", "bad-b.circuit.tsx"), "bad b"),
+      Bun.write(join(model_dir, "benchmarks", "valid-c.circuit.tsx"), "valid c"),
+    ])
+
+    const recovered = await excludeFailedBenchmarkHarnesses({
+      model_dir,
+      failures: [
+        {
+          benchmark_file: "bad-b.circuit.tsx",
+          error_message: "stimulus does not match its digitized channel",
+        },
+      ],
+    })
+
+    expect(recovered).toEqual({ excluded_ids: ["bad-b"], remaining_ids: ["valid-a", "valid-c"] })
+    expect(
+      JSON.parse(await Bun.file(join(model_dir, "benchmarks.json")).text()).benchmarks.map(
+        (benchmark: { id: string }) => benchmark.id,
+      ),
+    ).toEqual(["valid-a", "valid-c"])
+    expect(await Bun.file(join(model_dir, "benchmarks", "bad-b.circuit.tsx")).exists()).toBe(false)
+    expect(await Bun.file(join(model_dir, "benchmarks", "valid-a.circuit.tsx")).exists()).toBe(true)
+    expect(await Bun.file(join(model_dir, "benchmark-exclusions.json")).text()).toContain(
+      "stimulus does not match its digitized channel",
+    )
+  } finally {
+    await rm(model_dir, { recursive: true, force: true })
+  }
+})
+
+test("SPICE attachment cannot replace a PCB-capable component preview with a PCB-disabled build", () => {
+  const existing = [
+    { type: "source_component", source_component_id: "component" },
+    { type: "pcb_component", source_component_id: "component" },
+  ]
+  const integrated = [
+    { type: "source_component", source_component_id: "component" },
+    { type: "simulation_spice_subcircuit", source_component_id: "component" },
+  ]
+  expect(Object.is(selectPublishedComponentCircuitJson({ existing, integrated }), existing)).toBe(true)
+
+  const integrated_with_pcb = [...integrated, { type: "pcb_component", source_component_id: "component" }]
+  expect(
+    Object.is(
+      selectPublishedComponentCircuitJson({ existing, integrated: integrated_with_pcb }),
+      integrated_with_pcb,
+    ),
+  ).toBe(true)
 })
 
 test("benchmark preflight requires and validates a power probe for every required DUT pin", () => {
@@ -446,6 +512,110 @@ const output = process.cwd() + "/../dist/spice/benchmarks/" + benchmarkId
 await mkdir(output, { recursive: true })
 await Bun.write(output + "/circuit.json", JSON.stringify([{ type: "simulation_transient_voltage_graph", name: "VOUT_PROBE", timestamps_ms: [0, 1], voltage_levels: [0, 1] }]))
 `
+
+test("persistent harness failures become evidence-only and refinement still starts", async () => {
+  const job_dir = await mkdtemp(join(tmpdir(), "datasheet-model-preflight-recovery-"))
+  const model_dir = join(job_dir, "spice")
+  const agent_path = join(job_dir, "preflight-recovery-agent")
+  const tsci_path = join(job_dir, "preflight-recovery-tsci")
+  const previous_attempts = process.env.MODEL_BENCHMARK_FINALIZATION_ATTEMPTS
+  try {
+    await mkdir(model_dir, { recursive: true })
+    await Promise.all([
+      Bun.write(join(job_dir, "datasheet.pdf"), "%PDF-1.7\nfixture"),
+      Bun.write(
+        join(job_dir, "index.circuit.tsx"),
+        'export default () => <chip name="U1" footprint="soic8" pinLabels={{ pin1: "IN", pin2: "OUT" }} />\n',
+      ),
+      Bun.write(join(model_dir, "setup-complete.json"), JSON.stringify({ version: 1 })),
+      Bun.write(
+        join(model_dir, "benchmark-draft.json"),
+        JSON.stringify({ version: 2, benchmarks: [{ id: "valid" }, { id: "bad-range" }] }),
+      ),
+      Bun.write(
+        agent_path,
+        `#!/usr/bin/env bun
+import { mkdir } from "node:fs/promises"
+const args = process.argv.slice(2)
+const dir = args[args.indexOf("--dir") + 1]
+const prompt = args[args.indexOf("--prompt") + 1]
+if (prompt.includes("benchmark-only pass")) {
+  await mkdir(dir + "/benchmarks", { recursive: true })
+  await mkdir(dir + "/evidence/curves", { recursive: true })
+  const source = ${JSON.stringify(lockedBenchmarkSource)}
+  await Bun.write(dir + "/benchmarks/valid.circuit.tsx", source)
+  await Bun.write(dir + "/benchmarks/bad-range.circuit.tsx", source)
+  const simulation = { kind: "transient_voltage", x_axis: "time_ms", probe_name: "VOUT_PROBE", dut_spice_node: "OUT" }
+  await Bun.write(dir + "/benchmarks.json", JSON.stringify({ version: 1, locked_at: new Date().toISOString(), benchmarks: [
+    { id: "valid", title: "Valid", source: { page: 2 }, critical: true, weight: 1, tolerance: 0.05, reference_file: "evidence/curves/valid.csv", result_file: "results/champion/valid.csv", simulation },
+    { id: "bad-range", title: "Bad range", source: { page: 3 }, critical: true, weight: 1, tolerance: 0.05, reference_file: "evidence/curves/bad-range.csv", result_file: "results/champion/bad-range.csv", simulation },
+  ] }))
+  await Bun.write(dir + "/evidence/curves/valid.csv", "x,y\\n0,0\\n1,1\\n")
+  await Bun.write(dir + "/evidence/curves/bad-range.csv", "x,y\\n0,0\\n2,1\\n")
+  process.exit(0)
+}
+await Bun.write(dir + "/../refinement-started.txt", "yes")
+`,
+      ),
+      Bun.write(
+        tsci_path,
+        `#!/usr/bin/env bun
+import { mkdir } from "node:fs/promises"
+const target = Bun.argv.slice(2)[1] ?? ""
+if (target === "server-ngspice-preflight.circuit.tsx") {
+  const output = process.cwd() + "/../dist/spice/server-ngspice-preflight"
+  await mkdir(output, { recursive: true })
+  await Bun.write(output + "/circuit.json", JSON.stringify([{ type: "simulation_transient_voltage_graph", name: "RESULT", timestamps_ms: [0, 0.01], voltage_levels: [1, 1] }]))
+  process.exit(0)
+}
+const benchmarkId = target.split("/").at(-1)?.replace(/\\.circuit\\.tsx$/, "")
+if (!benchmarkId) process.exit(2)
+const output = process.cwd() + "/../dist/spice/benchmarks/" + benchmarkId
+await mkdir(output, { recursive: true })
+await Bun.write(output + "/circuit.json", JSON.stringify([{ type: "simulation_transient_voltage_graph", name: "VOUT_PROBE", timestamps_ms: [0, 1], voltage_levels: [0, 1] }]))
+`,
+      ),
+    ])
+    await Promise.all([chmod(agent_path, 0o755), chmod(tsci_path, 0o755)])
+
+    const job_store = new JobStore()
+    const model_run_store = new ModelRunStore()
+    job_store.createJob({ job_id: "job_preflight_recovery", job_dir, file_name: "part.pdf" })
+    job_store.updateJob("job_preflight_recovery", {
+      display_status: "complete",
+      is_complete: true,
+      component_ready: true,
+    })
+    model_run_store.createModelRun({
+      model_run_id: "model_preflight_recovery",
+      job_id: "job_preflight_recovery",
+      model_dir,
+      effort_multiplier: 1,
+      base_effort_ms: 500,
+    })
+    process.env.MODEL_BENCHMARK_FINALIZATION_ATTEMPTS = "1"
+
+    await runModel(
+      { model_run_id: "model_preflight_recovery" },
+      { job_store, model_run_store, agent_bin: agent_path, tsci_bin: tsci_path },
+    )
+
+    expect(await Bun.file(join(job_dir, "refinement-started.txt")).text()).toBe("yes")
+    expect(
+      JSON.parse(await Bun.file(join(job_dir, ".model-benchmark-lock", "lock.json")).text()).benchmark_ids,
+    ).toEqual(["valid"])
+    expect(model_run_store.getModelRun("model_preflight_recovery")?.warnings?.join("\n")).toContain(
+      "bad-range",
+    )
+    expect(await Bun.file(join(model_dir, "benchmark-exclusions.json")).text()).toContain(
+      "simulation ends at x=1 but the reference requires x=2",
+    )
+  } finally {
+    if (previous_attempts === undefined) delete process.env.MODEL_BENCHMARK_FINALIZATION_ATTEMPTS
+    else process.env.MODEL_BENCHMARK_FINALIZATION_ATTEMPTS = previous_attempts
+    await rm(job_dir, { recursive: true, force: true })
+  }
+}, 20_000)
 
 test("model prompt keeps benchmarks fixed while effort only extends iteration time", () => {
   const prompt = buildModelAgentPrompt()
@@ -2173,7 +2343,7 @@ await Bun.sleep(30_000)
   expect(recovered_run?.elapsed_time_ms).toBeGreaterThanOrEqual(900)
   expect(recovered_run?.elapsed_time_ms).toBeLessThan(1_250)
   expect(recovered_run?.error_message).toBeUndefined()
-  expect(recovered_run?.warnings?.join("\n")).toContain("model-card.md")
+  expect(recovered_run?.warnings?.join("\n")).toMatch(/model-(?:card\.md|manifest\.json)/)
 
   await rm(job_dir, { recursive: true, force: true })
 }, 10_000)

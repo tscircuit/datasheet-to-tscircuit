@@ -25,6 +25,8 @@ export {
   summarizeStimulusTransitions,
 } from "./preflight-benchmark-harnesses"
 export { executeValidationBuild, runValidationTaskPool } from "./validate-champion"
+export { excludeFailedBenchmarkHarnesses } from "./finalize-and-lock-benchmarks"
+export { selectPublishedComponentCircuitJson } from "./attach-model-to-generated-component"
 export {
   getModelExecutionRecoveryWarning,
   normalizeModelExecutionErrorMessage,

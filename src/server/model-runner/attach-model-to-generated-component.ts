@@ -12,6 +12,19 @@ export function isCircuitJson(value: unknown): value is import("circuit-json").A
   )
 }
 
+export function selectPublishedComponentCircuitJson(input: {
+  existing: unknown
+  integrated: unknown
+}): import("circuit-json").AnyCircuitElement[] | undefined {
+  const existing = isCircuitJson(input.existing) ? input.existing : undefined
+  const integrated = isCircuitJson(input.integrated) ? input.integrated : undefined
+  const integrated_has_pcb = integrated?.some((element) => element.type.startsWith("pcb_"))
+  const existing_has_pcb = existing?.some((element) => element.type.startsWith("pcb_"))
+  if (integrated_has_pcb) return integrated
+  if (existing_has_pcb) return existing
+  return integrated ?? existing
+}
+
 export async function attachModelToGeneratedComponent(input: {
   job_id: string
   job_dir: string
@@ -31,9 +44,13 @@ export async function attachModelToGeneratedComponent(input: {
       .then((text) => JSON.parse(text))
       .catch(() => undefined),
   ])
+  const circuit_json = selectPublishedComponentCircuitJson({
+    existing: input.job_store.getJob(input.job_id)?.circuit_json,
+    integrated: circuit_json_value,
+  })
   input.job_store.updateJob(input.job_id, {
     component_code,
-    ...(isCircuitJson(circuit_json_value) ? { circuit_json: circuit_json_value } : {}),
+    ...(circuit_json ? { circuit_json } : {}),
   })
 }
 

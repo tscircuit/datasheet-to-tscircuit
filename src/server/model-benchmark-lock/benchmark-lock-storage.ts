@@ -35,6 +35,47 @@ export async function readCurrentLock(
   const manifest_value: unknown = JSON.parse(manifest_text)
   const manifest = parseBenchmarkManifest(manifest_value)
   const records = parseBenchmarkRecords(manifest_value)
+  const exclusions_path = join(model_dir, "benchmark-exclusions.json")
+  const exclusions_text = await readFile(exclusions_path, "utf8").catch(() => undefined)
+  if (exclusions_text !== undefined) {
+    const exclusions: unknown = JSON.parse(exclusions_text)
+    if (!isRecord(exclusions) || exclusions.version !== 1 || !Array.isArray(exclusions.excluded)) {
+      throw new Error("benchmark-exclusions.json must be a server-owned version 1 exclusion record")
+    }
+    const excluded_ids = exclusions.excluded.map((entry, index) => {
+      if (
+        !isRecord(entry) ||
+        typeof entry.benchmark_id !== "string" ||
+        !entry.benchmark_id.trim() ||
+        !Array.isArray(entry.reasons) ||
+        entry.reasons.length === 0 ||
+        entry.reasons.some((reason) => typeof reason !== "string" || !reason.trim())
+      ) {
+        throw new Error(`benchmark-exclusions.json entry ${index + 1} is malformed`)
+      }
+      return entry.benchmark_id.trim()
+    })
+    if (new Set(excluded_ids).size !== excluded_ids.length) {
+      throw new Error("benchmark-exclusions.json benchmark ids must be unique")
+    }
+    const draft: unknown = JSON.parse(await readFile(join(model_dir, "benchmark-draft.json"), "utf8"))
+    if (!isRecord(draft) || !Array.isArray(draft.benchmarks)) {
+      throw new Error("benchmark-exclusions.json requires the complete benchmark-draft.json inventory")
+    }
+    const draft_ids = draft.benchmarks.map((entry, index) => {
+      if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id.trim()) {
+        throw new Error(`benchmark-draft.json benchmark ${index + 1} has no stable id`)
+      }
+      return entry.id.trim()
+    })
+    const executable_ids = new Set(records.map((record) => record.id))
+    const expected_excluded_ids = draft_ids.filter((id) => !executable_ids.has(id)).sort()
+    if (JSON.stringify(excluded_ids.sort()) !== JSON.stringify(expected_excluded_ids)) {
+      throw new Error(
+        "benchmark-exclusions.json must exactly explain every drafted benchmark omitted from the executable suite",
+      )
+    }
+  }
   for (const record of records) {
     for (const series of record.series) {
       assertEvidenceFile(model_dir, series.reference_file)
@@ -61,6 +102,7 @@ export async function readCurrentLock(
 
   const paths = [
     "benchmarks.json",
+    ...(exclusions_text === undefined ? [] : ["benchmark-exclusions.json"]),
     ...records.map((record) => join("benchmarks", `${record.id}.circuit.tsx`)),
     ...records.flatMap((record) => record.series.map((series) => series.reference_file)),
     ...records.flatMap((record) => (record.source_image ? [record.source_image] : [])),
