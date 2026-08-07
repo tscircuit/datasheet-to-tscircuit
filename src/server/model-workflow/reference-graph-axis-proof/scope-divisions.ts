@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { ProcessRunner } from "../../infrastructure/process"
 import { decodeModelEvidencePng } from "../model-evidence-pages"
-import { eligibleObservedGraphs } from "../reference-graph-observation"
+import type { EligibleObservedReferenceChannel } from "../reference-graph-observation"
 import { divisionScaleCandidates, measurementCandidates, parseTesseractTsv } from "./ocr-extraction"
 import { ANCHOR_PIXEL_TOLERANCE, MAX_TSV_BYTES, OCR_DPI, OCR_SCALE, sha256 } from "./shared"
 import type { ReferenceDivisionScaleSource, ReferenceGridCalibrationSource, TesseractWord } from "./types"
@@ -10,7 +10,7 @@ import type { ReferenceDivisionScaleSource, ReferenceGridCalibrationSource, Tess
 const MAX_RIGHT_EDGE_PANEL_FALLBACK_WIDTH = 1_024 * OCR_SCALE
 
 export async function ocrScopePanels(input: {
-  graph: ReturnType<typeof eligibleObservedGraphs>[number]
+  graph: EligibleObservedReferenceChannel
   full_words: readonly TesseractWord[]
   render_width: number
   render_height: number
@@ -141,7 +141,7 @@ export async function ocrScopePanels(input: {
 export function neutralGridProfile(input: {
   decoded: Awaited<ReturnType<typeof decodeModelEvidencePng>>
   axis: "x" | "y"
-  graph: ReturnType<typeof eligibleObservedGraphs>[number]
+  graph: EligibleObservedReferenceChannel
 }): number[] {
   const point_x = input.graph.digitized_curve.points.map(({ pixel_x }) => pixel_x * OCR_SCALE)
   const point_y = input.graph.digitized_curve.points.map(({ pixel_y }) => pixel_y * OCR_SCALE)

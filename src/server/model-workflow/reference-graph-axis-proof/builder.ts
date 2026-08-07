@@ -3,8 +3,14 @@ import { join } from "node:path"
 import { createStageWorkspace } from "../../infrastructure/artifacts"
 import type { ProcessRunner } from "../../infrastructure/process"
 import { decodeModelEvidencePng } from "../model-evidence-pages"
-import { eligibleObservedGraphs, type ReferenceGraphObservation } from "../reference-graph-observation"
+import {
+  eligibleObservedGraphs,
+  type EligibleObservedReferenceChannel,
+  primaryResponseChannel,
+  type ReferenceGraphObservation,
+} from "../reference-graph-observation"
 import { canonicalReferenceCropProof } from "../reference-graph-crop-proof"
+import type { TimeGraphDiscovery, TimeGraphTransientFixtureEvidence } from "../time-graph-hints"
 import { axisTicks } from "./explicit-ticks"
 import {
   divisionScaleCandidates,
@@ -30,6 +36,30 @@ import type {
   ReferenceGridCalibrationSource,
   TesseractWord,
 } from "./types"
+
+export function printedNominalSourcesByGraphId(input: {
+  observation: ReferenceGraphObservation
+  discovery: TimeGraphDiscovery
+}): Record<string, TimeGraphTransientFixtureEvidence> {
+  const hint_by_id = new Map(input.discovery.hints.map((hint) => [hint.hint_id, hint]))
+  const evidence_by_graph = new Map<string, TimeGraphTransientFixtureEvidence[]>()
+  for (const review of input.observation.reviewed_hints) {
+    if (review.disposition !== "graph" || !review.graph_id) continue
+    const evidence = hint_by_id.get(review.hint_id)?.transient_fixture_evidence
+    if (!evidence) continue
+    const values = evidence_by_graph.get(review.graph_id) ?? []
+    values.push(evidence)
+    evidence_by_graph.set(review.graph_id, values)
+  }
+  return Object.fromEntries(
+    [...evidence_by_graph.entries()].flatMap(([graph_id, values]) => {
+      const unique = [...new Set(values.map((value) => JSON.stringify(value)))]
+      return unique.length === 1
+        ? [[graph_id, JSON.parse(unique[0]!) as TimeGraphTransientFixtureEvidence]]
+        : []
+    }),
+  )
+}
 
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((left, right) => left - right)
@@ -68,12 +98,13 @@ function stableTraceEdgeBaseline(
 }
 
 async function proveGraphAxis(input: {
-  graph: ReturnType<typeof eligibleObservedGraphs>[number]
+  graph: EligibleObservedReferenceChannel
   source_pdf_sha256: string
   workspace: string
   process_runner: ProcessRunner
   signal: AbortSignal
   engine_version: string
+  printed_nominal_source?: TimeGraphTransientFixtureEvidence
 }): Promise<ReferenceGraphAxisProofResult> {
   const render_prefix = join(input.workspace, `${input.graph.graph_id}-axis`)
   const crop = input.graph.crop
@@ -119,7 +150,7 @@ async function proveGraphAxis(input: {
   if (Buffer.byteLength(tsv) < 1 || Buffer.byteLength(tsv) > MAX_TSV_BYTES) {
     return {
       status: "ineligible",
-      graph_id: input.graph.graph_id,
+      graph_id: input.graph.source_graph_id,
       code: "axis_calibration_unproven",
       reason: "Canonical crop OCR did not produce a bounded text receipt.",
       diagnostic: {
@@ -147,7 +178,7 @@ async function proveGraphAxis(input: {
   const crop_proof = canonicalReferenceCropProof(crop)
   const common = {
     version: 1 as const,
-    graph_id: input.graph.graph_id,
+    graph_id: input.graph.source_graph_id,
     source_pdf_sha256: input.source_pdf_sha256,
     page: input.graph.page,
     canonical_crop: crop_proof.canonical_crop,
@@ -203,7 +234,15 @@ async function proveGraphAxis(input: {
   let y_grid: ReferenceGridCalibrationSource | undefined
   let x_grid_lines: number[] = []
   let y_grid_lines: number[] = []
-  let nominal_source: ReturnType<typeof nominalVoltageFromPdfText>
+  let nominal_source:
+    | {
+        kind: "pdf"
+        value: number
+        source_text: string
+        bbox: NonNullable<ReturnType<typeof nominalVoltageFromPdfText>>["bbox"]
+      }
+    | { kind: "printed_experiment"; evidence: TimeGraphTransientFixtureEvidence }
+    | undefined
   let nominal_point_indexes: number[] = []
   let nominal_baseline_pixel: number | undefined
   let source_seconds_per_pixel: number | undefined
@@ -251,7 +290,16 @@ async function proveGraphAxis(input: {
       first_anchor: input.graph.digitized_curve.y_axis.first.pixel,
       second_anchor: input.graph.digitized_curve.y_axis.second.pixel,
     })
-    nominal_source = nominalVoltageFromPdfText({ graph: input.graph, bbox_html })
+    const pdf_nominal_source = nominalVoltageFromPdfText({ graph: input.graph, bbox_html })
+    const printed_nominal_source = input.printed_nominal_source
+    if (pdf_nominal_source) {
+      nominal_source = { kind: "pdf", ...pdf_nominal_source }
+    } else if (
+      printed_nominal_source &&
+      printed_nominal_source.response.nominal_volts === input.graph.electrical_binding.response.nominal_volts
+    ) {
+      nominal_source = { kind: "printed_experiment", evidence: printed_nominal_source }
+    }
     const edge_baseline = stableTraceEdgeBaseline(
       input.graph.digitized_curve.points,
       (y_grid?.median_spacing_px ?? 0) * 0.15,
@@ -314,21 +362,20 @@ async function proveGraphAxis(input: {
       source_seconds_per_pixel !== undefined &&
       source_volts_per_pixel !== undefined
     ) {
-      receipt = {
+      const scope_receipt_common = {
         ...common,
-        algorithm: "canonical_pdf_tesseract_scope_divisions_v2",
         figure_identity,
         ocr: {
-          engine: "tesseract",
+          engine: "tesseract" as const,
           engine_version: input.engine_version,
-          language: "eng",
-          page_segmentation_mode: 11,
+          language: "eng" as const,
+          page_segmentation_mode: 11 as const,
           tsv_sha256: sha256(tsv),
           panel_tsv_sha256,
         },
         x_axis: {
-          quantity: "time",
-          unit: "s",
+          quantity: "time" as const,
+          unit: "s" as const,
           division_scale: time_scale,
           grid: {
             ...x_grid,
@@ -342,8 +389,8 @@ async function proveGraphAxis(input: {
           source_seconds_per_pixel,
         },
         y_axis: {
-          quantity: "voltage",
-          unit: "V",
+          quantity: "voltage" as const,
+          unit: "V" as const,
           division_scale: voltage_scale,
           grid: {
             ...y_grid,
@@ -352,13 +399,38 @@ async function proveGraphAxis(input: {
           },
           declared_volts_per_pixel: source_volts_per_pixel,
           source_volts_per_pixel,
-          nominal_baseline_volts: nominal_source.value,
-          nominal_source_text: nominal_source.source_text,
-          nominal_source_bbox_pdf_points: nominal_source.bbox,
+          nominal_baseline_volts:
+            nominal_source.kind === "pdf"
+              ? nominal_source.value
+              : nominal_source.evidence.response.nominal_volts,
           nominal_baseline_pixel,
           nominal_trace_point_indexes: nominal_point_indexes,
         },
       }
+      receipt =
+        nominal_source.kind === "pdf"
+          ? {
+              ...scope_receipt_common,
+              algorithm: "canonical_pdf_tesseract_scope_divisions_v2",
+              y_axis: {
+                ...scope_receipt_common.y_axis,
+                nominal_source_text: nominal_source.source_text,
+                nominal_source_bbox_pdf_points: nominal_source.bbox,
+              },
+            }
+          : {
+              ...scope_receipt_common,
+              algorithm: "canonical_pdf_tesseract_scope_divisions_v3",
+              y_axis: {
+                ...scope_receipt_common.y_axis,
+                nominal_source: {
+                  algorithm: "printed_experiment_conditions_v3",
+                  source_excerpts: structuredClone(nominal_source.evidence.source_excerpts),
+                  signal: nominal_source.evidence.response.signal,
+                  nominal_volts: nominal_source.evidence.response.nominal_volts,
+                },
+              },
+            }
     }
   }
   if (!receipt) {
@@ -395,7 +467,7 @@ async function proveGraphAxis(input: {
       .slice(0, 32)
     return {
       status: "ineligible",
-      graph_id: input.graph.graph_id,
+      graph_id: input.graph.source_graph_id,
       code: "axis_calibration_unproven",
       reason:
         "The exact canonical crop lacks a complete source-grounded explicit-tick or oscilloscope-division axis calibration.",
@@ -410,7 +482,7 @@ async function proveGraphAxis(input: {
   }
   return {
     status: "verified",
-    graph_id: input.graph.graph_id,
+    graph_id: input.graph.source_graph_id,
     receipt,
     receipt_sha256: sha256(canonicalJson(receipt)),
   }
@@ -427,13 +499,20 @@ export async function buildReferenceGraphSourceProof(input: {
   datasheet_path: string
   process_runner: ProcessRunner
   signal: AbortSignal
+  printed_nominal_sources_by_graph_id?: Readonly<Record<string, TimeGraphTransientFixtureEvidence>>
 }): Promise<ReferenceGraphSourceProof> {
   const source_pdf = await readFile(input.datasheet_path)
   const actual_sha256 = sha256(source_pdf)
   if (actual_sha256 !== input.observation.source_pdf_sha256) {
     throw new Error("Reference-axis proof received a datasheet that does not match the observation digest")
   }
-  const graphs = eligibleObservedGraphs(input.observation)
+  const graphs = eligibleObservedGraphs(input.observation).map((graph) => {
+    const channel = primaryResponseChannel(graph)
+    if (!channel) {
+      throw new Error(`Eligible reference graph ${graph.graph_id} has no bound primary response channel`)
+    }
+    return channel
+  })
   if (graphs.length === 0) {
     return { version: 1, source_pdf_sha256: actual_sha256, results: [] }
   }
@@ -468,6 +547,7 @@ export async function buildReferenceGraphSourceProof(input: {
           process_runner: input.process_runner,
           signal: input.signal,
           engine_version,
+          printed_nominal_source: input.printed_nominal_sources_by_graph_id?.[graph.source_graph_id],
         }),
       )
     }

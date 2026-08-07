@@ -113,6 +113,31 @@ function parsePointBox(value: unknown, path: string) {
   }
 }
 
+function parsePrintedExperimentNominalSource(value: unknown, path: string) {
+  const record = proofRecord(value, path)
+  proofKeys(record, ["algorithm", "source_excerpts", "signal", "nominal_volts"], path)
+  if (record.algorithm !== "printed_experiment_conditions_v3" || !Array.isArray(record.source_excerpts)) {
+    throw new Error(`${path} must retain printed_experiment_conditions_v3 source excerpts`)
+  }
+  return {
+    algorithm: "printed_experiment_conditions_v3" as const,
+    source_excerpts: record.source_excerpts.map((value, index) => {
+      const excerpt_path = `${path}.source_excerpts[${index}]`
+      const excerpt = proofRecord(value, excerpt_path)
+      proofKeys(excerpt, ["scope", "text"], excerpt_path)
+      if (excerpt.scope !== "summary_row" && excerpt.scope !== "graph_caption") {
+        throw new Error(`${excerpt_path}.scope is unsupported`)
+      }
+      return {
+        scope: excerpt.scope === "summary_row" ? ("summary_row" as const) : ("graph_caption" as const),
+        text: proofString(excerpt.text, `${excerpt_path}.text`),
+      }
+    }),
+    signal: proofString(record.signal, `${path}.signal`),
+    nominal_volts: proofNumber(record.nominal_volts, `${path}.nominal_volts`),
+  }
+}
+
 function parseFigureIdentity(value: unknown, path: string): ReferenceGraphFigureIdentityReceipt {
   const record = proofRecord(value, path)
   proofKeys(
@@ -247,7 +272,8 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
     receipt.version !== 1 ||
     (receipt.algorithm !== "canonical_pdf_tesseract_explicit_ticks_v1" &&
       receipt.algorithm !== "canonical_pdf_tesseract_scope_divisions_v1" &&
-      receipt.algorithm !== "canonical_pdf_tesseract_scope_divisions_v2")
+      receipt.algorithm !== "canonical_pdf_tesseract_scope_divisions_v2" &&
+      receipt.algorithm !== "canonical_pdf_tesseract_scope_divisions_v3")
   ) {
     throw new Error(`${path} uses an unsupported receipt version or algorithm`)
   }
@@ -263,8 +289,12 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
   const ocr = proofRecord(receipt.ocr, `${path}.ocr`)
   const is_scope =
     receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v1" ||
-    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v2"
-  const is_server_calibrated_scope = receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v2"
+    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v2" ||
+    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3"
+  const is_server_calibrated_scope =
+    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v2" ||
+    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3"
+  const is_printed_experiment_scope = receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3"
   proofKeys(
     ocr,
     [
@@ -363,8 +393,9 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
       "declared_volts_per_pixel",
       "source_volts_per_pixel",
       "nominal_baseline_volts",
-      "nominal_source_text",
-      "nominal_source_bbox_pdf_points",
+      ...(is_printed_experiment_scope
+        ? ["nominal_source"]
+        : ["nominal_source_text", "nominal_source_bbox_pdf_points"]),
       ...(is_server_calibrated_scope ? ["nominal_baseline_pixel"] : []),
       "nominal_trace_point_indexes",
     ],
@@ -415,15 +446,34 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
       ),
       source_volts_per_pixel: proofNumber(y.source_volts_per_pixel, `${path}.y_axis.source_volts_per_pixel`),
       nominal_baseline_volts: proofNumber(y.nominal_baseline_volts, `${path}.y_axis.nominal_baseline_volts`),
-      nominal_source_text: proofString(y.nominal_source_text, `${path}.y_axis.nominal_source_text`),
-      nominal_source_bbox_pdf_points: parsePointBox(
-        y.nominal_source_bbox_pdf_points,
-        `${path}.y_axis.nominal_source_bbox_pdf_points`,
-      ),
       nominal_trace_point_indexes: y.nominal_trace_point_indexes.map((index, item_index) =>
         proofNumber(index, `${path}.y_axis.nominal_trace_point_indexes[${item_index}]`),
       ),
     },
+  }
+  if (is_printed_experiment_scope) {
+    return {
+      ...scope_common,
+      algorithm: "canonical_pdf_tesseract_scope_divisions_v3",
+      y_axis: {
+        ...scope_common.y_axis,
+        nominal_source: parsePrintedExperimentNominalSource(
+          y.nominal_source,
+          `${path}.y_axis.nominal_source`,
+        ),
+        nominal_baseline_pixel: proofNumber(
+          y.nominal_baseline_pixel,
+          `${path}.y_axis.nominal_baseline_pixel`,
+        ),
+      },
+    }
+  }
+  const pdf_nominal_source = {
+    nominal_source_text: proofString(y.nominal_source_text, `${path}.y_axis.nominal_source_text`),
+    nominal_source_bbox_pdf_points: parsePointBox(
+      y.nominal_source_bbox_pdf_points,
+      `${path}.y_axis.nominal_source_bbox_pdf_points`,
+    ),
   }
   if (is_server_calibrated_scope) {
     return {
@@ -431,6 +481,7 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
       algorithm: "canonical_pdf_tesseract_scope_divisions_v2",
       y_axis: {
         ...scope_common.y_axis,
+        ...pdf_nominal_source,
         nominal_baseline_pixel: proofNumber(
           y.nominal_baseline_pixel,
           `${path}.y_axis.nominal_baseline_pixel`,
@@ -441,6 +492,10 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
   return {
     ...scope_common,
     algorithm: "canonical_pdf_tesseract_scope_divisions_v1",
+    y_axis: {
+      ...scope_common.y_axis,
+      ...pdf_nominal_source,
+    },
   }
 }
 

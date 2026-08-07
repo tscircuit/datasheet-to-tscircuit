@@ -1,4 +1,7 @@
-import type { ObservedReferenceGraph, ReferenceGraphAxisAnchor } from "../reference-graph-observation"
+import type {
+  EligibleObservedReferenceChannel,
+  ReferenceGraphAxisAnchor,
+} from "../reference-graph-observation"
 import { ANCHOR_PIXEL_TOLERANCE, OCR_SCALE, ORTHOGONAL_ALIGNMENT_TOLERANCE, valuesAgree } from "./shared"
 import type { MeasurementCandidate, ReferenceAxisSourceTick } from "./types"
 
@@ -51,9 +54,7 @@ function orthogonalCenter(tick: ReferenceAxisSourceTick, axis: "x" | "y"): numbe
 }
 
 export function axisTicks(input: {
-  graph: ObservedReferenceGraph & {
-    digitized_curve: NonNullable<ObservedReferenceGraph["digitized_curve"]>
-  }
+  graph: EligibleObservedReferenceChannel
   candidates: readonly MeasurementCandidate[]
 }):
   | {

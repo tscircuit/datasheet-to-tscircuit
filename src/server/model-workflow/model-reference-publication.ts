@@ -20,6 +20,7 @@ import {
   applyReferenceGraphSourceEligibility,
   buildReferenceGraphSourceProof,
   parseReferenceGraphSourceProof,
+  printedNominalSourcesByGraphId,
 } from "./reference-graph-axis-proof"
 import { parseTimeGraphDiscovery } from "./time-graph-hints"
 import { decodeModelEvidencePng } from "./model-evidence-pages"
@@ -232,6 +233,7 @@ export async function revalidateModelReferencePublication(input: {
     datasheet_path: input.datasheet_path,
     process_runner,
     signal: input.signal ?? new AbortController().signal,
+    printed_nominal_sources_by_graph_id: printedNominalSourcesByGraphId({ observation, discovery }),
   })
   if (stableStringify(stored_source_proof) !== stableStringify(recomputed_source_proof)) {
     throw new Error(

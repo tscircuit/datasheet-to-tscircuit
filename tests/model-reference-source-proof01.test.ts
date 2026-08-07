@@ -14,6 +14,7 @@ import {
   recoverMissingTimeDivisionPrefix,
   uniqueDivisionScale,
 } from "@/server/model-workflow/reference-graph-axis-proof/scope-divisions"
+import { canonicalJson, sha256 } from "@/server/model-workflow/reference-graph-axis-proof/shared"
 import type { ReferenceGraphObservation } from "@/server/model-workflow/reference-graph-observation"
 
 const archived_run93_pdf = join(
@@ -83,32 +84,40 @@ async function run93Observation(): Promise<ReferenceGraphObservation> {
             },
           },
         },
-        digitized_curve: {
-          method: "manual_pixel_trace",
-          x_quantity: "time",
-          x_unit: "s",
-          y_quantity: "voltage",
-          y_unit: "V",
-          x_range: { min: 0, max: 0.0007 },
-          y_range: { min: 2.8, max: 3.6 },
-          x_axis: {
-            scale: "linear",
-            first: { pixel: 47, value: 0 },
-            second: { pixel: 100.333333, value: 0.0001 },
+        channels: [
+          {
+            channel_id: "output_voltage",
+            label: "VOUT",
+            role: "response",
+            measurement: { type: "voltage", positive: "dut.VOUT", negative: "gnd" },
+            digitized_curve: {
+              method: "manual_pixel_trace",
+              x_quantity: "time",
+              x_unit: "s",
+              y_quantity: "voltage",
+              y_unit: "V",
+              x_range: { min: 0, max: 0.0007 },
+              y_range: { min: 2.8, max: 3.6 },
+              x_axis: {
+                scale: "linear",
+                first: { pixel: 47, value: 0 },
+                second: { pixel: 100.333333, value: 0.0001 },
+              },
+              y_axis: {
+                scale: "linear",
+                first: { pixel: 86.666667, value: 3.4 },
+                second: { pixel: 55.666667, value: 3.5 },
+              },
+              trace_color: { r: 0, g: 0, b: 255, tolerance: 40 },
+              points: trace_x_pixels.map((pixel_x, index) => ({
+                pixel_x,
+                pixel_y: 118.333333,
+                x: index * 0.0001,
+                y: 3.3,
+              })),
+            },
           },
-          y_axis: {
-            scale: "linear",
-            first: { pixel: 86.666667, value: 3.4 },
-            second: { pixel: 55.666667, value: 3.5 },
-          },
-          trace_color: { r: 0, g: 0, b: 255, tolerance: 40 },
-          points: trace_x_pixels.map((pixel_x, index) => ({
-            pixel_x,
-            pixel_y: 118.333333,
-            x: index * 0.0001,
-            y: 3.3,
-          })),
-        },
+        ],
       },
     ],
   }
@@ -143,7 +152,7 @@ async function run93Figure1025Observation(): Promise<ReferenceGraphObservation> 
     width_px: 680,
     height_px: 615,
   }
-  graph.digitized_curve = {
+  graph.channels![0]!.digitized_curve = {
     method: "manual_pixel_trace",
     x_quantity: "time",
     x_unit: "s",
@@ -205,6 +214,42 @@ testWithArchivedRun93("builds a source-grounded scope receipt for archived run93
 
   const parsed = parseReferenceGraphSourceProof(JSON.parse(JSON.stringify(proof)), proof.source_pdf_sha256)
   expect(parsed).toEqual(proof)
+
+  const {
+    nominal_source_text: _nominal_source_text,
+    nominal_source_bbox_pdf_points: _nominal_source_bbox,
+    ...shared_y_axis
+  } = result.receipt.y_axis
+  const printed_experiment_receipt = {
+    ...result.receipt,
+    algorithm: "canonical_pdf_tesseract_scope_divisions_v3" as const,
+    y_axis: {
+      ...shared_y_axis,
+      nominal_source: {
+        algorithm: "printed_experiment_conditions_v3" as const,
+        source_excerpts: [
+          { scope: "graph_caption" as const, text: "IO = 0.5 A" },
+          { scope: "summary_row" as const, text: "VO = 3.3 V" },
+        ],
+        signal: "VO",
+        nominal_volts: 3.3,
+      },
+    },
+  }
+  const printed_experiment_proof = {
+    ...proof,
+    results: [
+      {
+        ...result,
+        receipt: printed_experiment_receipt,
+        receipt_sha256: sha256(canonicalJson(printed_experiment_receipt)),
+      },
+    ],
+  }
+  expect(parseReferenceGraphSourceProof(printed_experiment_proof, proof.source_pdf_sha256)).toEqual(
+    printed_experiment_proof,
+  )
+
   const tampered = structuredClone(proof)
   const tampered_result = tampered.results[0]
   if (!tampered_result || tampered_result.status !== "verified") throw new Error("missing receipt")
@@ -227,9 +272,10 @@ testWithArchivedRun93(
     requireSourceProofTools()
     const observation = await run93Observation()
     const graph = observation.graphs[0]!
-    if (!graph.digitized_curve) throw new Error("Archived run93 observation is missing its curve")
-    graph.digitized_curve.y_range = { min: 3.3, max: 3.4 }
-    graph.digitized_curve.y_axis = {
+    if (!graph.channels![0]!.digitized_curve)
+      throw new Error("Archived run93 observation is missing its curve")
+    graph.channels![0]!.digitized_curve.y_range = { min: 3.3, max: 3.4 }
+    graph.channels![0]!.digitized_curve.y_axis = {
       scale: "linear",
       first: { pixel: 118.333333, value: 3.3 },
       second: { pixel: 86.666667, value: 3.4 },
@@ -273,14 +319,15 @@ testWithArchivedRun93(
     requireSourceProofTools()
     const observation = await run93Figure1025Observation()
     const graph = observation.graphs[0]!
-    if (!graph.digitized_curve) throw new Error("Archived run93 observation is missing its curve")
+    if (!graph.channels![0]!.digitized_curve)
+      throw new Error("Archived run93 observation is missing its curve")
     const old_x = graph.crop.x_px
     graph.crop.x_px = 850
     graph.crop.width_px = 850
     const translated_x = old_x - graph.crop.x_px
-    graph.digitized_curve.x_axis.first.pixel += translated_x
-    graph.digitized_curve.x_axis.second.pixel += translated_x
-    for (const point of graph.digitized_curve.points) point.pixel_x += translated_x
+    graph.channels![0]!.digitized_curve.x_axis.first.pixel += translated_x
+    graph.channels![0]!.digitized_curve.x_axis.second.pixel += translated_x
+    for (const point of graph.channels![0]!.digitized_curve.points) point.pixel_x += translated_x
     const proof = await prove(observation)
     const result = proof.results[0]
 
@@ -325,6 +372,13 @@ test("accepts unique low-confidence scope unit tokens after normalizing common V
   const backslash_scale = uniqueDivisionScale(divisionScaleCandidates(backslash_words), "V")
   expect(backslash_scale?.raw_text).toBe("100 m\\V/div")
   expect(backslash_scale?.value_per_division_si).toBeCloseTo(0.1, 12)
+
+  const micro_as_y_words = structuredClone(words)
+  micro_as_y_words[0]!.text = "500"
+  micro_as_y_words[1]!.text = "ys/div"
+  const micro_as_y_scale = uniqueDivisionScale(divisionScaleCandidates(micro_as_y_words), "s")
+  expect(micro_as_y_scale?.raw_text).toBe("500 ys/div")
+  expect(micro_as_y_scale?.value_per_division_si).toBeCloseTo(500e-6, 12)
 })
 
 test("recovers a missing time prefix only from an adjacent same-panel measurement", () => {
@@ -425,7 +479,7 @@ testWithArchivedRun93(
     const canonical = await run93Observation()
 
     const shifted_anchor = structuredClone(canonical)
-    shifted_anchor.graphs[0]!.digitized_curve!.x_axis.second.pixel += 10
+    shifted_anchor.graphs[0]!.channels![0]!.digitized_curve!.x_axis.second.pixel += 10
     const shifted_result = (await prove(shifted_anchor)).results[0]
     expect(shifted_result?.status).toBe("ineligible")
     if (!shifted_result || shifted_result.status !== "ineligible") {
@@ -434,7 +488,7 @@ testWithArchivedRun93(
     expect(shifted_result.diagnostic.missing_proofs).toContain("time_grid_and_anchor_alignment")
 
     const scaled_time = structuredClone(canonical)
-    scaled_time.graphs[0]!.digitized_curve!.x_axis.second.value = 0.0002
+    scaled_time.graphs[0]!.channels![0]!.digitized_curve!.x_axis.second.value = 0.0002
     const scaled_time_result = (await prove(scaled_time)).results[0]
     expect(scaled_time_result?.status).toBe("ineligible")
     if (!scaled_time_result || scaled_time_result.status !== "ineligible") {
@@ -443,7 +497,7 @@ testWithArchivedRun93(
     expect(scaled_time_result.diagnostic.missing_proofs).toContain("declared_time_scale_matches_source")
 
     const millivolt_as_volt = structuredClone(canonical)
-    millivolt_as_volt.graphs[0]!.digitized_curve!.y_axis.second.value = 3.4001
+    millivolt_as_volt.graphs[0]!.channels![0]!.digitized_curve!.y_axis.second.value = 3.4001
     const millivolt_result = (await prove(millivolt_as_volt)).results[0]
     expect(millivolt_result?.status).toBe("ineligible")
     if (!millivolt_result || millivolt_result.status !== "ineligible") {
@@ -459,7 +513,7 @@ testWithArchivedRun93(
   async () => {
     requireSourceProofTools()
     const observation = await run93Observation()
-    const curve = observation.graphs[0]!.digitized_curve!
+    const curve = observation.graphs[0]!.channels![0]!.digitized_curve!
     curve.y_axis.first.value += 0.4
     curve.y_axis.second.value += 0.4
     curve.y_range.min += 0.4
@@ -476,8 +530,8 @@ testWithArchivedRun93(
     }
 
     const canonical = applyReferenceGraphSourceEligibility({ observation, proof })
-    const canonical_curve = canonical.graphs[0]!.digitized_curve!
-    expect(observation.graphs[0]!.digitized_curve!.points[0]!.y).toBeCloseTo(3.7, 12)
+    const canonical_curve = canonical.graphs[0]!.channels![0]!.digitized_curve!
+    expect(observation.graphs[0]!.channels![0]!.digitized_curve!.points[0]!.y).toBeCloseTo(3.7, 12)
     expect(canonical_curve.points[0]!.y).toBeCloseTo(3.3, 12)
     expect(canonical_curve.points.at(-1)!.y).toBeCloseTo(3.3, 12)
     expect(
@@ -536,5 +590,5 @@ testWithArchivedRun93("demotes source-ineligible graphs and removes private exec
     reason: expect.stringContaining("Axis calibration is source-ineligible"),
   })
   expect(demoted.graphs[0]!.electrical_binding).toBeUndefined()
-  expect(demoted.graphs[0]!.digitized_curve).toBeUndefined()
+  expect(demoted.graphs[0]!.channels).toBeUndefined()
 })

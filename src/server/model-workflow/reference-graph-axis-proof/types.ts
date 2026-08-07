@@ -1,4 +1,5 @@
 import type { ModelReferenceCropRegion } from "../../modeling/types"
+import type { TimeGraphTransientFixtureEvidence } from "../time-graph-hints"
 
 export interface OcrBoundingBox {
   left: number
@@ -145,10 +146,28 @@ export interface ScopeDivisionReferenceGraphAxisCalibrationReceipt
   }
 }
 
+export interface PrintedExperimentScopeDivisionReferenceGraphAxisCalibrationReceipt
+  extends Omit<ScopeDivisionReferenceGraphAxisCalibrationReceiptBase, "y_axis"> {
+  algorithm: "canonical_pdf_tesseract_scope_divisions_v3"
+  y_axis: Omit<
+    ScopeDivisionReferenceGraphAxisCalibrationReceiptBase["y_axis"],
+    "nominal_source_text" | "nominal_source_bbox_pdf_points"
+  > & {
+    nominal_baseline_pixel: number
+    nominal_source: {
+      algorithm: "printed_experiment_conditions_v3"
+      source_excerpts: TimeGraphTransientFixtureEvidence["source_excerpts"]
+      signal: string
+      nominal_volts: number
+    }
+  }
+}
+
 export type ReferenceGraphAxisCalibrationReceipt =
   | ExplicitReferenceGraphAxisCalibrationReceipt
   | LegacyScopeDivisionReferenceGraphAxisCalibrationReceipt
   | ScopeDivisionReferenceGraphAxisCalibrationReceipt
+  | PrintedExperimentScopeDivisionReferenceGraphAxisCalibrationReceipt
 
 export type ReferenceGraphAxisProofResult =
   | {
