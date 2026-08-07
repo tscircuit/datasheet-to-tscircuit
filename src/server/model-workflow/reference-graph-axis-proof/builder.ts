@@ -11,7 +11,7 @@ import {
 } from "../reference-graph-observation"
 import { canonicalReferenceCropProof } from "../reference-graph-crop-proof"
 import type { TimeGraphDiscovery, TimeGraphTransientFixtureEvidence } from "../time-graph-hints"
-import { axisTicks } from "./explicit-ticks"
+import { alignedExplicitAxisCalibration, axisTicks } from "./explicit-ticks"
 import {
   divisionScaleCandidates,
   measurementCandidates,
@@ -21,6 +21,7 @@ import {
 import { extractPdfTextBBox, figureIdentityFromPdfText, nominalVoltageFromPdfText } from "./pdf-extraction"
 import {
   dominantGrid,
+  divisionScaleNearestTrace,
   neutralGridProfile,
   ocrScopePanels,
   recoverMissingTimeDivisionPrefix,
@@ -175,6 +176,11 @@ async function proveGraphAxis(input: {
   const full_words = parseTesseractTsv(tsv)
   const measurements = measurementCandidates(full_words)
   const ticks = axisTicks({ graph: input.graph, candidates: measurements })
+  const explicit_time = alignedExplicitAxisCalibration({
+    axis: "x",
+    unit: "s",
+    candidates: measurements,
+  })
   const crop_proof = canonicalReferenceCropProof(crop)
   const common = {
     version: 1 as const,
@@ -247,6 +253,7 @@ async function proveGraphAxis(input: {
   let nominal_baseline_pixel: number | undefined
   let source_seconds_per_pixel: number | undefined
   let source_volts_per_pixel: number | undefined
+  let use_explicit_time = false
   if (!receipt) {
     const panels = await ocrScopePanels({
       graph: input.graph,
@@ -276,6 +283,15 @@ async function proveGraphAxis(input: {
       uniqueDivisionScale(full_division_candidates, "s")
     time_scale = recoverMissingTimeDivisionPrefix(time_scale, panels?.horizontal_words ?? [])
     voltage_scale =
+      divisionScaleNearestTrace({
+        candidates: [
+          ...full_division_candidates,
+          ...horizontal_division_candidates,
+          ...channel_division_candidates,
+        ],
+        unit: "V",
+        graph: input.graph,
+      }) ??
       uniqueDivisionScale(channel_division_candidates, "V") ??
       uniqueDivisionScale(full_division_candidates, "V")
     x_grid_lines = neutralGridProfile({ decoded: png_dimensions, axis: "x", graph: input.graph })
@@ -314,13 +330,18 @@ async function proveGraphAxis(input: {
       (input.graph.digitized_curve.y_axis.second.value - input.graph.digitized_curve.y_axis.first.value) /
         (input.graph.digitized_curve.y_axis.second.pixel - input.graph.digitized_curve.y_axis.first.pixel),
     )
+    use_explicit_time = !time_scale && explicit_time !== undefined
     source_seconds_per_pixel =
-      time_scale && x_grid ? time_scale.value_per_division_si / x_grid.median_spacing_px : undefined
+      time_scale && x_grid
+        ? time_scale.value_per_division_si / x_grid.median_spacing_px
+        : explicit_time?.units_per_pixel
     source_volts_per_pixel =
       voltage_scale && y_grid ? voltage_scale.value_per_division_si / y_grid.median_spacing_px : undefined
     if (!figure_identity) missing_proofs.push("adjacent_figure_identity")
     if (!panels) missing_proofs.push("oscilloscope_panels")
-    if (!time_scale) missing_proofs.push("unique_printed_time_per_division")
+    if (!time_scale && !explicit_time) {
+      missing_proofs.push("unique_printed_time_per_division_or_aligned_time_ticks")
+    }
     if (!voltage_scale) missing_proofs.push("unique_printed_voltage_per_division")
     if (!x_grid) missing_proofs.push("time_grid_and_anchor_alignment")
     if (!y_grid) missing_proofs.push("voltage_grid_and_anchor_alignment")
@@ -353,7 +374,7 @@ async function proveGraphAxis(input: {
       missing_proofs.length === 0 &&
       figure_identity &&
       panel_tsv_sha256 &&
-      time_scale &&
+      (time_scale || explicit_time) &&
       voltage_scale &&
       x_grid &&
       y_grid &&
@@ -362,6 +383,38 @@ async function proveGraphAxis(input: {
       source_seconds_per_pixel !== undefined &&
       source_volts_per_pixel !== undefined
     ) {
+      const canonical_x_grid = {
+        ...x_grid,
+        first_anchor_error_px: 0,
+        second_anchor_error_px: 0,
+      }
+      const explicit_x_axis =
+        use_explicit_time && explicit_time
+          ? {
+              quantity: "time" as const,
+              unit: "s" as const,
+              first: explicit_time.first,
+              second: explicit_time.second,
+              grid: canonical_x_grid,
+              declared_seconds_per_pixel: source_seconds_per_pixel,
+              source_seconds_per_pixel,
+              supporting_tick_count: explicit_time.supporting_tick_count,
+            }
+          : undefined
+      const division_x_axis =
+        !use_explicit_time && time_scale
+          ? {
+              quantity: "time" as const,
+              unit: "s" as const,
+              division_scale: time_scale,
+              grid: canonical_x_grid,
+              // Eligibility above checks the observer declaration. The retained
+              // receipt records the server-canonical value so rebuilding it from
+              // the canonicalized observation is exactly idempotent.
+              declared_seconds_per_pixel: source_seconds_per_pixel,
+              source_seconds_per_pixel,
+            }
+          : undefined
       const scope_receipt_common = {
         ...common,
         figure_identity,
@@ -372,21 +425,6 @@ async function proveGraphAxis(input: {
           page_segmentation_mode: 11 as const,
           tsv_sha256: sha256(tsv),
           panel_tsv_sha256,
-        },
-        x_axis: {
-          quantity: "time" as const,
-          unit: "s" as const,
-          division_scale: time_scale,
-          grid: {
-            ...x_grid,
-            first_anchor_error_px: 0,
-            second_anchor_error_px: 0,
-          },
-          // Eligibility above checks the observer declaration. The retained v2
-          // receipt records the resulting server-canonical value so rebuilding
-          // it from the canonicalized observation is exactly idempotent.
-          declared_seconds_per_pixel: source_seconds_per_pixel,
-          source_seconds_per_pixel,
         },
         y_axis: {
           quantity: "voltage" as const,
@@ -407,30 +445,53 @@ async function proveGraphAxis(input: {
           nominal_trace_point_indexes: nominal_point_indexes,
         },
       }
-      receipt =
-        nominal_source.kind === "pdf"
-          ? {
-              ...scope_receipt_common,
-              algorithm: "canonical_pdf_tesseract_scope_divisions_v2",
-              y_axis: {
-                ...scope_receipt_common.y_axis,
-                nominal_source_text: nominal_source.source_text,
-                nominal_source_bbox_pdf_points: nominal_source.bbox,
-              },
-            }
-          : {
-              ...scope_receipt_common,
-              algorithm: "canonical_pdf_tesseract_scope_divisions_v3",
-              y_axis: {
-                ...scope_receipt_common.y_axis,
-                nominal_source: {
-                  algorithm: "printed_experiment_conditions_v3",
-                  source_excerpts: structuredClone(nominal_source.evidence.source_excerpts),
-                  signal: nominal_source.evidence.response.signal,
-                  nominal_volts: nominal_source.evidence.response.nominal_volts,
-                },
-              },
-            }
+      if (nominal_source.kind === "pdf") {
+        const y_axis = {
+          ...scope_receipt_common.y_axis,
+          nominal_source_text: nominal_source.source_text,
+          nominal_source_bbox_pdf_points: nominal_source.bbox,
+        }
+        if (explicit_x_axis) {
+          receipt = {
+            ...scope_receipt_common,
+            algorithm: "canonical_pdf_tesseract_explicit_time_scope_voltage_v1",
+            x_axis: explicit_x_axis,
+            y_axis,
+          }
+        } else if (division_x_axis) {
+          receipt = {
+            ...scope_receipt_common,
+            algorithm: "canonical_pdf_tesseract_scope_divisions_v2",
+            x_axis: division_x_axis,
+            y_axis,
+          }
+        }
+      } else {
+        const y_axis = {
+          ...scope_receipt_common.y_axis,
+          nominal_source: {
+            algorithm: "printed_experiment_conditions_v3" as const,
+            source_excerpts: structuredClone(nominal_source.evidence.source_excerpts),
+            signal: nominal_source.evidence.response.signal,
+            nominal_volts: nominal_source.evidence.response.nominal_volts,
+          },
+        }
+        if (explicit_x_axis) {
+          receipt = {
+            ...scope_receipt_common,
+            algorithm: "canonical_pdf_tesseract_explicit_time_scope_voltage_v2",
+            x_axis: explicit_x_axis,
+            y_axis,
+          }
+        } else if (division_x_axis) {
+          receipt = {
+            ...scope_receipt_common,
+            algorithm: "canonical_pdf_tesseract_scope_divisions_v3",
+            x_axis: division_x_axis,
+            y_axis,
+          }
+        }
+      }
     }
   }
   if (!receipt) {

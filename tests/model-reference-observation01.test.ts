@@ -243,10 +243,12 @@ function coloredResponseGraphPng(
     }
   } else if (trace_shape === "flat") drawLine(10, 50, 190, 50, blue, 3)
   else if (trace_shape === "ripple_band") {
+    const pale_blue = [90, 130, 210] as const
     for (let x = 10; x <= 190; x += 4) {
       const center_y = Math.round(90 - ((x - 10) / 180) * 80)
-      drawLine(x, center_y - 8, x, center_y - 3, blue)
-      drawLine(x, center_y + 3, x, center_y + 8, blue)
+      drawLine(x, center_y - 8, x, center_y - 3, pale_blue)
+      drawLine(x, center_y + 3, x, center_y + 8, pale_blue)
+      if ((x - 10) % 8 === 0) setPixel(x, center_y, blue)
     }
   } else if (trace_shape === "points_only") {
     for (let index = 0; index < 16; index += 1) {
@@ -559,6 +561,32 @@ test("reference observation reports the exact unsampled trace interval", () => {
   )
 })
 
+test("reference observation reports every invalid plotted channel in one correction", () => {
+  const value = validObservationValue()
+  const output_channel = value.graphs[0]!.channels![0]!
+  const input_channel = structuredClone(output_channel)
+  input_channel.channel_id = "input_voltage"
+  input_channel.label = "VIN"
+  input_channel.measurement = { type: "voltage", positive: "dut.VIN", negative: "gnd" }
+  value.graphs[0]!.channels!.push(input_channel)
+  for (const channel of value.graphs[0]!.channels!) {
+    channel.digitized_curve.points = channel.digitized_curve.points.slice(0, 8)
+  }
+
+  let failure: unknown
+  try {
+    parseReferenceGraphObservation(value, discovery, model_interface)
+  } catch (error) {
+    failure = error
+  }
+
+  expect(failure).toBeInstanceOf(AggregateError)
+  const message = failure instanceof Error ? failure.message : ""
+  expect(message).toContain("contains 2 invalid plotted channels")
+  expect(message).toContain("channels[0].digitized_curve.points must contain 13 through 48")
+  expect(message).toContain("channels[1].digitized_curve.points must contain 13 through 48")
+})
+
 test("reference observation reports invalid graph entries together", () => {
   const value = validObservationValue()
   value.graphs.push(structuredClone(value.graphs[0]!))
@@ -804,7 +832,10 @@ test("pixel rejection takes precedence over source-proof keep-trace guidance", (
     assertReferenceGraphObservationVerified({
       observation,
       pixel_rejection: new ReferenceGraphPixelVerificationError([
-        { graph_id: "load_transient", message: "14/16 calibrated points are off trace" },
+        {
+          graph_id: "load_transient__output_voltage",
+          message: "14/16 calibrated points are off trace",
+        },
       ]),
       source_proof: {
         version: 1,

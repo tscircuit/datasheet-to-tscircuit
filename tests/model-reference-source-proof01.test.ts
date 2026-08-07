@@ -11,11 +11,15 @@ import {
 } from "@/server/model-workflow/reference-graph-axis-proof"
 import { divisionScaleCandidates } from "@/server/model-workflow/reference-graph-axis-proof/ocr-extraction"
 import {
+  divisionScaleNearestTrace,
   recoverMissingTimeDivisionPrefix,
   uniqueDivisionScale,
 } from "@/server/model-workflow/reference-graph-axis-proof/scope-divisions"
 import { canonicalJson, sha256 } from "@/server/model-workflow/reference-graph-axis-proof/shared"
-import type { ReferenceGraphObservation } from "@/server/model-workflow/reference-graph-observation"
+import {
+  eligibleObservedChannels,
+  type ReferenceGraphObservation,
+} from "@/server/model-workflow/reference-graph-observation"
 
 const archived_run93_pdf = join(
   import.meta.dir,
@@ -176,6 +180,52 @@ async function run93Figure1025Observation(): Promise<ReferenceGraphObservation> 
   return observation
 }
 
+async function run93Figure1030Observation(): Promise<ReferenceGraphObservation> {
+  const observation = await run93Observation()
+  const graph = observation.graphs[0]!
+  const x_axis = {
+    scale: "linear" as const,
+    first: { pixel: 106, value: 0 },
+    second: { pixel: 523, value: 0.001 },
+  }
+  const y_axis = {
+    scale: "linear" as const,
+    first: { pixel: 70, value: 0 },
+    second: { pixel: 42, value: 2 },
+  }
+  graph.graph_id = "figure_10_30"
+  graph.page = 26
+  graph.locator = "Figure 10-30. Start-up Behavior from Rising Enable, PFM Operation"
+  graph.time_axis_evidence = "Explicit 0 s through 899 us time-axis ticks"
+  graph.crop = {
+    page: 26,
+    render_dpi: 200,
+    x_px: 157,
+    y_px: 1_343,
+    width_px: 693,
+    height_px: 496,
+  }
+  graph.channels![0]!.digitized_curve = {
+    method: "manual_pixel_trace",
+    x_quantity: "time",
+    x_unit: "s",
+    y_quantity: "voltage",
+    y_unit: "V",
+    x_range: { min: 0, max: 0.001 },
+    y_range: { min: 0, max: 2 },
+    x_axis,
+    y_axis,
+    trace_color: { r: 100, g: 100, b: 245, tolerance: 80 },
+    points: Array.from({ length: 30 }, (_, index) => ({
+      pixel_x: 106 + (index / 29) * (523 - 106),
+      pixel_y: 70,
+      x: (index / 29) * 0.001,
+      y: 0,
+    })),
+  }
+  return observation
+}
+
 async function prove(observation: ReferenceGraphObservation) {
   return buildReferenceGraphSourceProof({
     observation,
@@ -264,6 +314,63 @@ testWithArchivedRun93("builds a source-grounded scope receipt for archived run93
   expect(() => parseReferenceGraphSourceProof(relabeled_axis, proof.source_pdf_sha256)).toThrow(
     /x_axis must retain time in s/,
   )
+})
+
+testWithArchivedRun93(
+  "combines aligned printed time ticks with the channel-local voltage control",
+  async () => {
+    requireSourceProofTools()
+    const proof = await prove(await run93Figure1030Observation())
+    const result = proof.results[0]
+
+    if (!result || result.status !== "verified") throw new Error(JSON.stringify(result))
+    expect(result.receipt.algorithm).toBe("canonical_pdf_tesseract_explicit_time_scope_voltage_v1")
+    if (result.receipt.algorithm !== "canonical_pdf_tesseract_explicit_time_scope_voltage_v1") {
+      throw new Error("Figure 10-30 unexpectedly used a different source calibration")
+    }
+    expect(result.receipt.x_axis.supporting_tick_count).toBe(5)
+    expect(result.receipt.x_axis.first.raw_text).toMatch(/200\s*us/i)
+    expect(result.receipt.x_axis.second.raw_text).toMatch(/700\s*us/i)
+    expect(result.receipt.y_axis.division_scale.value_per_division_si).toBe(2)
+    expect(parseReferenceGraphSourceProof(JSON.parse(JSON.stringify(proof)))).toEqual(proof)
+  },
+  15_000,
+)
+
+testWithArchivedRun93("associates a stacked scope control with the rendered trace band", async () => {
+  const graph = eligibleObservedChannels(await run93Observation())[0]!
+  graph.digitized_curve.y_axis = {
+    scale: "linear",
+    first: { pixel: 300, value: 0 },
+    second: { pixel: 0, value: 1 },
+  }
+  graph.digitized_curve.points = graph.digitized_curve.points.map((point) => ({
+    ...point,
+    pixel_y: 100,
+  }))
+
+  const selected = divisionScaleNearestTrace({
+    graph,
+    unit: "V",
+    candidates: [
+      {
+        raw_text: "100 mV/div",
+        normalized_unit: "V",
+        value_per_division_si: 0.1,
+        confidence: 80,
+        ocr_bbox_px: { left: 1_700, top: 270, width: 120, height: 30 },
+      },
+      {
+        raw_text: "500 mV/div",
+        normalized_unit: "V",
+        value_per_division_si: 0.5,
+        confidence: 80,
+        ocr_bbox_px: { left: 1_700, top: 540, width: 120, height: 30 },
+      },
+    ],
+  })
+
+  expect(selected?.value_per_division_si).toBe(0.1)
 })
 
 testWithArchivedRun93(

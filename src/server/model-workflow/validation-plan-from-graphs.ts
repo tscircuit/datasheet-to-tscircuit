@@ -83,11 +83,12 @@ function transientAnalysis(points: readonly { x: number }[], binding: ModelRefer
   const stimulus_end =
     binding.stimulus.type === "steady_state" ? 0 : binding.stimulus.pulse.delay + binding.stimulus.pulse.rise
   const stop = Math.max(maximum, stimulus_end) + step
+  const start = Math.max(0, minimum - step)
   return {
     type: "transient" as const,
     step,
     stop,
-    ...(minimum > 0 ? { start: minimum } : {}),
+    ...(start > 0 ? { start } : {}),
   }
 }
 

@@ -55,6 +55,8 @@ function loadTransientRequirement(
 
 test("one source graph produces one comparison observation per plotted channel", () => {
   const response = loadTransientRequirement("figure_10_21__output_voltage", "figure_10_21", "output_voltage")
+  response.reference_curve!.image = "evidence/figures/figure_10_21.png"
+  response.sources[0]!.image = "evidence/source-page-1.png"
   const stimulus = structuredClone(response)
   stimulus.requirement_id = "figure_10_21__load_current"
   stimulus.title = "Figure 10-21 — ILOAD"
@@ -252,4 +254,54 @@ test("steady switching references use static fixtures without inventing a pulse"
     resistance_ohms: 10,
   })
   expect(validation_case.analysis.type).toBe("transient")
+})
+
+test("nonzero reference curves are bracketed by the transient output window", () => {
+  const requirement = loadTransientRequirement("delayed_reference")
+  requirement.reference_curve!.points = [
+    { x: 0.0001, y: 3.3 },
+    { x: 0.0005, y: 3.2 },
+    { x: 0.001, y: 3.3 },
+  ]
+  const contract: ModelContract = {
+    version: 1,
+    interface: {
+      version: 1,
+      part_number: "TEST-CONVERTER",
+      entry_name: "TEST_CONVERTER",
+      pins: [
+        {
+          physical_pin: "1",
+          component_pin: "pin1",
+          source_port_id: "source_port_1",
+          spice_node: "VIN",
+          labels: ["VIN"],
+          role: "power_input",
+        },
+        {
+          physical_pin: "2",
+          component_pin: "pin2",
+          source_port_id: "source_port_2",
+          spice_node: "VOUT",
+          labels: ["VOUT"],
+          role: "power_output",
+        },
+      ],
+    },
+    characterization: {
+      version: 1,
+      family: "power_converter",
+      strategy: "behavioral",
+      requirements: [requirement],
+      assumptions: [],
+      limitations: [],
+    },
+  }
+
+  const analysis = buildGraphValidationPlan(contract).cases[0]!.analysis
+  expect(analysis.type).toBe("transient")
+  if (analysis.type !== "transient") throw new Error("Expected a transient analysis")
+  expect(analysis.start).toBeLessThan(0.0001)
+  expect(analysis.stop).toBeGreaterThan(0.001)
+  expect(analysis.start).toBeCloseTo(0.0001 - analysis.step, 15)
 })

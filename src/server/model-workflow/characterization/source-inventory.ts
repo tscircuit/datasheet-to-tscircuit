@@ -15,6 +15,7 @@ import {
 import {
   buildFoundReferenceGraphObserverPrompt,
   buildSingleComparisonReferenceGraphObserverPrompt,
+  eligibleObservedChannels,
   eligibleObservedGraphs,
   foundObservedGraphs,
   parseFoundReferenceGraphObservation,
@@ -186,9 +187,16 @@ export function assertReferenceGraphObservationVerified(input: {
   source_proof: ReferenceGraphSourceProof
   pixel_rejection?: Error
 }): void {
+  const source_graph_id_by_channel_graph_id = new Map(
+    eligibleObservedChannels(input.observation).map((channel) => [channel.graph_id, channel.source_graph_id]),
+  )
   const pixel_rejected_graph_ids =
     input.pixel_rejection instanceof ReferenceGraphPixelVerificationError
-      ? new Set(input.pixel_rejection.failures.map(({ graph_id }) => graph_id))
+      ? new Set(
+          input.pixel_rejection.failures.map(
+            ({ graph_id }) => source_graph_id_by_channel_graph_id.get(graph_id) ?? graph_id,
+          ),
+        )
       : new Set<string>()
   const diagnostics = [
     ...(input.pixel_rejection

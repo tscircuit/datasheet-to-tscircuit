@@ -163,11 +163,40 @@ export interface PrintedExperimentScopeDivisionReferenceGraphAxisCalibrationRece
   }
 }
 
+interface ExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceiptBase
+  extends Omit<ScopeDivisionReferenceGraphAxisCalibrationReceiptBase, "x_axis" | "y_axis"> {
+  x_axis: {
+    quantity: "time"
+    unit: "s"
+    first: ReferenceAxisSourceTick
+    second: ReferenceAxisSourceTick
+    grid: ReferenceGridCalibrationSource
+    declared_seconds_per_pixel: number
+    source_seconds_per_pixel: number
+    supporting_tick_count: number
+  }
+  y_axis: ScopeDivisionReferenceGraphAxisCalibrationReceipt["y_axis"]
+}
+
+/** Explicit printed time ticks combined with a channel-local scope voltage control. */
+export interface ExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt
+  extends ExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceiptBase {
+  algorithm: "canonical_pdf_tesseract_explicit_time_scope_voltage_v1"
+}
+
+export interface PrintedExperimentExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt
+  extends Omit<ExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceiptBase, "y_axis"> {
+  algorithm: "canonical_pdf_tesseract_explicit_time_scope_voltage_v2"
+  y_axis: PrintedExperimentScopeDivisionReferenceGraphAxisCalibrationReceipt["y_axis"]
+}
+
 export type ReferenceGraphAxisCalibrationReceipt =
   | ExplicitReferenceGraphAxisCalibrationReceipt
   | LegacyScopeDivisionReferenceGraphAxisCalibrationReceipt
   | ScopeDivisionReferenceGraphAxisCalibrationReceipt
   | PrintedExperimentScopeDivisionReferenceGraphAxisCalibrationReceipt
+  | ExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt
+  | PrintedExperimentExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt
 
 export type ReferenceGraphAxisProofResult =
   | {

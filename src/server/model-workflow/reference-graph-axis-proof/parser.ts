@@ -273,7 +273,9 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
     (receipt.algorithm !== "canonical_pdf_tesseract_explicit_ticks_v1" &&
       receipt.algorithm !== "canonical_pdf_tesseract_scope_divisions_v1" &&
       receipt.algorithm !== "canonical_pdf_tesseract_scope_divisions_v2" &&
-      receipt.algorithm !== "canonical_pdf_tesseract_scope_divisions_v3")
+      receipt.algorithm !== "canonical_pdf_tesseract_scope_divisions_v3" &&
+      receipt.algorithm !== "canonical_pdf_tesseract_explicit_time_scope_voltage_v1" &&
+      receipt.algorithm !== "canonical_pdf_tesseract_explicit_time_scope_voltage_v2")
   ) {
     throw new Error(`${path} uses an unsupported receipt version or algorithm`)
   }
@@ -290,11 +292,19 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
   const is_scope =
     receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v1" ||
     receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v2" ||
-    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3"
+    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3" ||
+    receipt.algorithm === "canonical_pdf_tesseract_explicit_time_scope_voltage_v1" ||
+    receipt.algorithm === "canonical_pdf_tesseract_explicit_time_scope_voltage_v2"
+  const has_explicit_time =
+    receipt.algorithm === "canonical_pdf_tesseract_explicit_time_scope_voltage_v1" ||
+    receipt.algorithm === "canonical_pdf_tesseract_explicit_time_scope_voltage_v2"
   const is_server_calibrated_scope =
     receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v2" ||
-    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3"
-  const is_printed_experiment_scope = receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3"
+    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3" ||
+    has_explicit_time
+  const is_printed_experiment_scope =
+    receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3" ||
+    receipt.algorithm === "canonical_pdf_tesseract_explicit_time_scope_voltage_v2"
   proofKeys(
     ocr,
     [
@@ -379,7 +389,25 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
   const x = proofRecord(receipt.x_axis, `${path}.x_axis`)
   proofKeys(
     x,
-    ["quantity", "unit", "division_scale", "grid", "declared_seconds_per_pixel", "source_seconds_per_pixel"],
+    has_explicit_time
+      ? [
+          "quantity",
+          "unit",
+          "first",
+          "second",
+          "grid",
+          "declared_seconds_per_pixel",
+          "source_seconds_per_pixel",
+          "supporting_tick_count",
+        ]
+      : [
+          "quantity",
+          "unit",
+          "division_scale",
+          "grid",
+          "declared_seconds_per_pixel",
+          "source_seconds_per_pixel",
+        ],
     `${path}.x_axis`,
   )
   const y = proofRecord(receipt.y_axis, `${path}.y_axis`)
@@ -410,30 +438,82 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
   if (y.quantity !== "voltage" || y.unit !== "V") {
     throw new Error(`${path}.y_axis must retain voltage in V`)
   }
-  const x_division_scale = parseDivisionSource(x.division_scale, `${path}.x_axis.division_scale`)
+  const x_division_scale = has_explicit_time
+    ? undefined
+    : parseDivisionSource(x.division_scale, `${path}.x_axis.division_scale`)
   const y_division_scale = parseDivisionSource(y.division_scale, `${path}.y_axis.division_scale`)
-  if (x_division_scale.normalized_unit !== "s" || y_division_scale.normalized_unit !== "V") {
+  if (
+    (!has_explicit_time && x_division_scale?.normalized_unit !== "s") ||
+    y_division_scale.normalized_unit !== "V"
+  ) {
     throw new Error(`${path} division scales do not match their axes`)
   }
+  const x_grid = parseGridSource(x.grid, `${path}.x_axis.grid`)
+  const explicit_x_axis = has_explicit_time
+    ? {
+        quantity: "time" as const,
+        unit: "s" as const,
+        first: parseProofTick(x.first, `${path}.x_axis.first`),
+        second: parseProofTick(x.second, `${path}.x_axis.second`),
+        grid: x_grid,
+        declared_seconds_per_pixel: proofNumber(
+          x.declared_seconds_per_pixel,
+          `${path}.x_axis.declared_seconds_per_pixel`,
+        ),
+        source_seconds_per_pixel: proofNumber(
+          x.source_seconds_per_pixel,
+          `${path}.x_axis.source_seconds_per_pixel`,
+        ),
+        supporting_tick_count: proofNumber(x.supporting_tick_count, `${path}.x_axis.supporting_tick_count`),
+      }
+    : undefined
+  if (explicit_x_axis) {
+    if (explicit_x_axis.first.normalized_unit !== "s" || explicit_x_axis.second.normalized_unit !== "s") {
+      throw new Error(`${path}.x_axis explicit ticks must retain normalized unit s`)
+    }
+    if (
+      !Number.isSafeInteger(explicit_x_axis.supporting_tick_count) ||
+      explicit_x_axis.supporting_tick_count < 3
+    ) {
+      throw new Error(`${path}.x_axis.supporting_tick_count must be an integer of at least three`)
+    }
+    const tick_pixel_span = Math.abs(
+      explicit_x_axis.second.observer_axis_pixel - explicit_x_axis.first.observer_axis_pixel,
+    )
+    const tick_value_span = Math.abs(explicit_x_axis.second.value_si - explicit_x_axis.first.value_si)
+    const tick_seconds_per_pixel = tick_value_span / tick_pixel_span
+    if (
+      !Number.isFinite(tick_seconds_per_pixel) ||
+      tick_seconds_per_pixel <= 0 ||
+      Math.abs(explicit_x_axis.source_seconds_per_pixel - tick_seconds_per_pixel) >
+        tick_seconds_per_pixel * 0.04 ||
+      Math.abs(explicit_x_axis.declared_seconds_per_pixel - explicit_x_axis.source_seconds_per_pixel) >
+        explicit_x_axis.source_seconds_per_pixel * 0.04
+    ) {
+      throw new Error(`${path}.x_axis explicit tick scale is internally inconsistent`)
+    }
+  }
+  const division_x_axis = !has_explicit_time
+    ? {
+        quantity: "time" as const,
+        unit: "s" as const,
+        division_scale: x_division_scale!,
+        grid: x_grid,
+        declared_seconds_per_pixel: proofNumber(
+          x.declared_seconds_per_pixel,
+          `${path}.x_axis.declared_seconds_per_pixel`,
+        ),
+        source_seconds_per_pixel: proofNumber(
+          x.source_seconds_per_pixel,
+          `${path}.x_axis.source_seconds_per_pixel`,
+        ),
+      }
+    : undefined
   const scope_common = {
     ...common,
     ocr: {
       ...common_ocr,
       panel_tsv_sha256: proofSha(ocr.panel_tsv_sha256, `${path}.ocr.panel_tsv_sha256`),
-    },
-    x_axis: {
-      quantity: "time" as const,
-      unit: "s" as const,
-      division_scale: x_division_scale,
-      grid: parseGridSource(x.grid, `${path}.x_axis.grid`),
-      declared_seconds_per_pixel: proofNumber(
-        x.declared_seconds_per_pixel,
-        `${path}.x_axis.declared_seconds_per_pixel`,
-      ),
-      source_seconds_per_pixel: proofNumber(
-        x.source_seconds_per_pixel,
-        `${path}.x_axis.source_seconds_per_pixel`,
-      ),
     },
     y_axis: {
       quantity: "voltage" as const,
@@ -452,20 +532,24 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
     },
   }
   if (is_printed_experiment_scope) {
+    const y_axis = {
+      ...scope_common.y_axis,
+      nominal_source: parsePrintedExperimentNominalSource(y.nominal_source, `${path}.y_axis.nominal_source`),
+      nominal_baseline_pixel: proofNumber(y.nominal_baseline_pixel, `${path}.y_axis.nominal_baseline_pixel`),
+    }
+    if (has_explicit_time) {
+      return {
+        ...scope_common,
+        algorithm: "canonical_pdf_tesseract_explicit_time_scope_voltage_v2",
+        x_axis: explicit_x_axis!,
+        y_axis,
+      }
+    }
     return {
       ...scope_common,
       algorithm: "canonical_pdf_tesseract_scope_divisions_v3",
-      y_axis: {
-        ...scope_common.y_axis,
-        nominal_source: parsePrintedExperimentNominalSource(
-          y.nominal_source,
-          `${path}.y_axis.nominal_source`,
-        ),
-        nominal_baseline_pixel: proofNumber(
-          y.nominal_baseline_pixel,
-          `${path}.y_axis.nominal_baseline_pixel`,
-        ),
-      },
+      x_axis: division_x_axis!,
+      y_axis,
     }
   }
   const pdf_nominal_source = {
@@ -476,22 +560,30 @@ function parseAxisReceipt(value: unknown, path: string): ReferenceGraphAxisCalib
     ),
   }
   if (is_server_calibrated_scope) {
+    const y_axis = {
+      ...scope_common.y_axis,
+      ...pdf_nominal_source,
+      nominal_baseline_pixel: proofNumber(y.nominal_baseline_pixel, `${path}.y_axis.nominal_baseline_pixel`),
+    }
+    if (has_explicit_time) {
+      return {
+        ...scope_common,
+        algorithm: "canonical_pdf_tesseract_explicit_time_scope_voltage_v1",
+        x_axis: explicit_x_axis!,
+        y_axis,
+      }
+    }
     return {
       ...scope_common,
       algorithm: "canonical_pdf_tesseract_scope_divisions_v2",
-      y_axis: {
-        ...scope_common.y_axis,
-        ...pdf_nominal_source,
-        nominal_baseline_pixel: proofNumber(
-          y.nominal_baseline_pixel,
-          `${path}.y_axis.nominal_baseline_pixel`,
-        ),
-      },
+      x_axis: division_x_axis!,
+      y_axis,
     }
   }
   return {
     ...scope_common,
     algorithm: "canonical_pdf_tesseract_scope_divisions_v1",
+    x_axis: division_x_axis!,
     y_axis: {
       ...scope_common.y_axis,
       ...pdf_nominal_source,

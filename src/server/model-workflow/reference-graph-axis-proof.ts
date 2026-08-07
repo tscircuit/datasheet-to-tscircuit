@@ -15,6 +15,7 @@ export {
 export { parseReferenceGraphSourceProof } from "./reference-graph-axis-proof/parser"
 export type {
   ExplicitReferenceGraphAxisCalibrationReceipt,
+  ExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt,
   OcrBoundingBox,
   ReferenceAxisSourceTick,
   ReferenceDivisionScaleSource,

@@ -9,7 +9,7 @@ import {
 import type { ProcessRunner } from "../../infrastructure/process"
 import type { ModelCharacterization } from "../../modeling/types"
 import { MODEL_REFERENCE_CROP_DPI } from "../../modeling/types"
-import { decodeModelEvidencePng } from "../model-evidence-pages"
+import { decodeModelEvidencePng, modelReferenceFigureFile } from "../model-evidence-pages"
 import { assertExactCanonicalReferenceCrop } from "../reference-graph-crop-proof"
 import { eligibleObservedChannels, type EligibleObservedReferenceChannel } from "./eligibility"
 import { sha256Json } from "./numeric-verification"
@@ -165,6 +165,29 @@ interface PixelTraceMeasurement {
 
 const MINIMUM_SEGMENT_SUPPORT_RATIO = 0.85
 
+function bandColorMatches(
+  actual: readonly [number, number, number],
+  expected: ReferenceGraphTraceColor,
+): boolean {
+  const expected_mean = (expected.r + expected.g + expected.b) / 3
+  const actual_mean = (actual[0] + actual[1] + actual[2]) / 3
+  const expected_chroma = [
+    expected.r - expected_mean,
+    expected.g - expected_mean,
+    expected.b - expected_mean,
+  ] as const
+  const actual_chroma = [actual[0] - actual_mean, actual[1] - actual_mean, actual[2] - actual_mean] as const
+  const expected_norm = Math.hypot(...expected_chroma)
+  const actual_norm = Math.hypot(...actual_chroma)
+  if (expected_norm < 30 || actual_norm < 12) {
+    return colorDistance(actual, expected) <= expected.tolerance
+  }
+  const chroma_cosine =
+    expected_chroma.reduce((sum, value, index) => sum + value * actual_chroma[index]!, 0) /
+    (expected_norm * actual_norm)
+  return chroma_cosine >= 0.8 && colorDistance(actual, expected) <= Math.min(230, expected.tolerance + 140)
+}
+
 function pointIsVerticallyBracketedByTrace(input: {
   width: number
   height: number
@@ -178,7 +201,6 @@ function pointIsVerticallyBracketedByTrace(input: {
 }): boolean {
   const center_x = Math.round(input.pixel_x)
   const center_y = Math.round(input.pixel_y)
-  const band_color_tolerance = Math.min(120, input.color.tolerance + 35)
   let above = false
   let below = false
   for (
@@ -189,13 +211,10 @@ function pointIsVerticallyBracketedByTrace(input: {
     for (let offset = input.minimum_vertical_offset; offset <= input.maximum_vertical_offset; offset += 1) {
       const above_y = center_y - offset
       const below_y = center_y + offset
-      if (above_y >= 0 && colorDistance(input.rgbAt(x, above_y), input.color) <= band_color_tolerance) {
+      if (above_y >= 0 && bandColorMatches(input.rgbAt(x, above_y), input.color)) {
         above = true
       }
-      if (
-        below_y < input.height &&
-        colorDistance(input.rgbAt(x, below_y), input.color) <= band_color_tolerance
-      ) {
+      if (below_y < input.height && bandColorMatches(input.rgbAt(x, below_y), input.color)) {
         below = true
       }
       if (above && below) return true
@@ -508,7 +527,7 @@ export async function verifyReferenceGraphTracePixels(input: {
         `Independent graph pixel proof has a stale canonical crop receipt for ${match.requirement_id}`,
       )
     }
-    const image_path = join(input.evidence_dir, "figures", `${requirement.requirement_id}.png`)
+    const image_path = modelReferenceFigureFile(input.evidence_dir, requirement)
     const pixel_trace = await measureReferenceGraphTracePixels({
       graph,
       image_path,

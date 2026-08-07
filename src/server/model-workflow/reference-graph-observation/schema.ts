@@ -286,7 +286,7 @@ function parseDigitizedCurve(
   })
   if (points.some(({ x }) => x < 0)) {
     throw new Error(
-      `${path}.points cannot contain negative elapsed time derived from the pixel-axis calibration; move the zero-time anchor to or before the earliest traced point`,
+      `${path}.points cannot contain negative elapsed time derived from the pixel-axis calibration; move the zero-time anchor to or before the earliest valid traced point. If source proof requires a later grid-line anchor, remove or retrace only earlier points that do not follow the rendered waveform before moving the anchor`,
     )
   }
   const x_pixel_direction = Math.sign(x_axis.second.pixel - x_axis.first.pixel)
@@ -398,39 +398,54 @@ function parseReferenceChannels(input: {
   if (input.value.length < 1 || input.value.length > MAX_CHANNELS_PER_GRAPH) {
     throw new Error(`${input.path} must contain 1 through ${MAX_CHANNELS_PER_GRAPH} plotted channels`)
   }
-  const channels = input.value.map((value, index): ObservedReferenceChannel => {
+  const channel_results = input.value.map((value, index) => {
     const path = `${input.path}[${index}]`
-    if (!isRecord(value)) throw new Error(`${path} must be an object`)
-    rejectUnknownKeys(value, ["channel_id", "label", "role", "measurement", "digitized_curve"], path)
-    const channel_id = nonEmptyString(value.channel_id, `${path}.channel_id`)
-    if (!/^[a-z][a-z0-9_]{0,63}$/.test(channel_id)) {
-      throw new Error(`${path}.channel_id must use snake_case`)
-    }
-    if (value.role !== "response" && value.role !== "stimulus") {
-      throw new Error(`${path}.role must be response or stimulus`)
-    }
-    const measurement = parseChannelMeasurement(
-      value.measurement,
-      `${path}.measurement`,
-      input.model_interface,
-    )
-    const digitized_curve = parseDigitizedCurve(
-      value.digitized_curve,
-      `${path}.digitized_curve`,
-      input.crop,
-      input.point_field_policy,
-    )
-    if (digitized_curve.y_quantity !== measurement.type) {
-      throw new Error(`${path}.digitized_curve quantity must match its ${measurement.type} measurement`)
-    }
-    return {
-      channel_id,
-      label: nonEmptyString(value.label, `${path}.label`),
-      role: value.role,
-      measurement,
-      digitized_curve,
+    try {
+      if (!isRecord(value)) throw new Error(`${path} must be an object`)
+      rejectUnknownKeys(value, ["channel_id", "label", "role", "measurement", "digitized_curve"], path)
+      const channel_id = nonEmptyString(value.channel_id, `${path}.channel_id`)
+      if (!/^[a-z][a-z0-9_]{0,63}$/.test(channel_id)) {
+        throw new Error(`${path}.channel_id must use snake_case`)
+      }
+      if (value.role !== "response" && value.role !== "stimulus") {
+        throw new Error(`${path}.role must be response or stimulus`)
+      }
+      const measurement = parseChannelMeasurement(
+        value.measurement,
+        `${path}.measurement`,
+        input.model_interface,
+      )
+      const digitized_curve = parseDigitizedCurve(
+        value.digitized_curve,
+        `${path}.digitized_curve`,
+        input.crop,
+        input.point_field_policy,
+      )
+      if (digitized_curve.y_quantity !== measurement.type) {
+        throw new Error(`${path}.digitized_curve quantity must match its ${measurement.type} measurement`)
+      }
+      return {
+        channel: {
+          channel_id,
+          label: nonEmptyString(value.label, `${path}.label`),
+          role: value.role,
+          measurement,
+          digitized_curve,
+        } satisfies ObservedReferenceChannel,
+      }
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) }
     }
   })
+  const channel_errors = channel_results.flatMap((result) => (result.error ? [result.error] : []))
+  if (channel_errors.length > 0) {
+    const details = [...new Set(channel_errors.map((error) => error.message))]
+    throw new AggregateError(
+      channel_errors,
+      `${input.path} contains ${channel_errors.length} invalid plotted channel${channel_errors.length === 1 ? "" : "s"}:\n${details.map((detail) => `- ${detail}`).join("\n")}`,
+    )
+  }
+  const channels = channel_results.flatMap((result) => (result.channel ? [result.channel] : []))
   if (new Set(channels.map(({ channel_id }) => channel_id)).size !== channels.length) {
     throw new Error(`${input.path} channel ids must be unique within the source graph`)
   }

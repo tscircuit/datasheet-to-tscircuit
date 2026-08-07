@@ -5,6 +5,8 @@ import {
   type ReferenceGraphObservation,
 } from "../reference-graph-observation"
 import type {
+  ExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt,
+  PrintedExperimentExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt,
   ReferenceGraphAxisProofResult,
   ReferenceGraphSourceProof,
   PrintedExperimentScopeDivisionReferenceGraphAxisCalibrationReceipt,
@@ -15,7 +17,9 @@ function applyServerOwnedScopeCalibration(
   graph: ReturnType<typeof eligibleObservedGraphs>[number],
   receipt:
     | ScopeDivisionReferenceGraphAxisCalibrationReceipt
-    | PrintedExperimentScopeDivisionReferenceGraphAxisCalibrationReceipt,
+    | PrintedExperimentScopeDivisionReferenceGraphAxisCalibrationReceipt
+    | ExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt
+    | PrintedExperimentExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt,
 ): ObservedReferenceGraph {
   const canonical = structuredClone(graph)
   const primary = primaryResponseChannel(graph)
@@ -94,7 +98,9 @@ export function applyReferenceGraphSourceEligibility(input: {
       const result = results.get(graph.graph_id)
       if (result?.status === "verified") {
         return result.receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v2" ||
-          result.receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3"
+          result.receipt.algorithm === "canonical_pdf_tesseract_scope_divisions_v3" ||
+          result.receipt.algorithm === "canonical_pdf_tesseract_explicit_time_scope_voltage_v1" ||
+          result.receipt.algorithm === "canonical_pdf_tesseract_explicit_time_scope_voltage_v2"
           ? applyServerOwnedScopeCalibration(
               graph as ReturnType<typeof eligibleObservedGraphs>[number],
               result.receipt,
