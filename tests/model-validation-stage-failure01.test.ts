@@ -13,7 +13,6 @@ import {
   type ModelContract,
   ModelStrategyRegistry,
 } from "@/server/modeling"
-import { loadStoredModelPreview } from "@/server/modeling/ui-projection-storage"
 import { type NgspiceExecutor, parseAgentValidationPlan } from "@/server/spice-validation"
 
 const model_interface = {
@@ -182,7 +181,7 @@ const plan = parseAgentValidationPlan(
   },
 )
 
-test("validate_model retains failed viewer UI but reports direct validation infrastructure first", async () => {
+test("Run Simulations uses only tsci and retains execution failure without comparison state", async () => {
   const root = await mkdtemp(join(tmpdir(), "model-validation-stage-failure-"))
   try {
     const job_dir = join(root, "job")
@@ -286,109 +285,38 @@ test("validate_model retains failed viewer UI but reports direct validation infr
 
     expect(caught).toMatchObject({
       diagnostic: {
-        code: "model_validation_infrastructure_failed",
+        code: "model_viewer_simulation_failed",
         stage_id: "run_simulations",
-        operation: "classify_validation_failure",
+        operation: "execute_tscircuit_simulations",
       },
     })
-    expect((caught as { diagnostic?: { message?: string } }).diagnostic?.message).toContain(
-      "ngspice_spawn_failed",
-    )
-    expect((caught as { diagnostic?: { message?: string } }).diagnostic?.message).not.toContain(
-      "fixture tsci viewer build failed",
-    )
-    expect(ngspice_calls).toBe(2)
+    expect((caught as { diagnostic?: { message?: string } }).diagnostic?.message).toContain("step-response")
+    expect(ngspice_calls).toBe(0)
     expect(viewer_build_calls).toBe(1)
 
     const model_run = model_run_store.getModelRun("model_validation_failure")
-    expect(model_run?.validation).toMatchObject({
-      artifact_state: "candidate",
-      model_revision: generated.manifest.revision,
-      all_passed: false,
-    })
-    expect(model_run?.circuit_preview).toMatchObject({
-      build_status: "failed",
-      analysis_type: "transient",
-      analog_simulation_status: "failed",
-    })
-    expect(model_run?.circuit_preview?.code).toContain("<analogsimulation")
-    expect(model_run?.reference_preview).toMatchObject({
-      benchmark_id: "step-response",
-      source_file: "evidence/step-response.png",
-      reference_kind: "curve",
-      result_status: "failed",
-      result_origin: "tscircuit_viewer",
-      matches_reference: false,
-    })
-    expect(model_run?.reference_preview?.reference_points).toEqual(reference_points)
+    expect(model_run?.validation).toBeUndefined()
+    expect(model_run?.circuit_preview).toBeUndefined()
+    expect(model_run?.reference_preview).toBeUndefined()
 
-    const preview_generation = model_run?.validation?.preview_generation
-    const expected_preview_generation = `${invocation_id}-${generated.manifest.revision}`
-    expect(preview_generation).toBe(expected_preview_generation)
-    const stored_preview = await loadStoredModelPreview({
-      job_id: "job_validation_failure",
-      model_dir,
-      case_id: "step-response",
-      current_preview_generation: expected_preview_generation,
-      current_model_revision: generated.manifest.revision,
-    })
-    expect(stored_preview?.artifact_identity).toEqual({
-      preview_generation: expected_preview_generation,
-      model_revision: generated.manifest.revision,
-    })
-    expect(stored_preview?.circuit_preview?.build_status).toBe("failed")
-    expect(stored_preview?.circuit_preview?.code).toContain("<analogsimulation")
-    expect(stored_preview?.reference_preview?.reference_points).toEqual(reference_points)
-    const stored_code = stored_preview?.circuit_preview?.code
-    if (!stored_code) throw new Error("Stored failed candidate preview omitted its TSX source")
-    expect(
-      await readFile(
-        join(
-          model_dir,
-          "current-previews",
-          expected_preview_generation,
-          "cases",
-          "step-response.circuit.tsx",
-        ),
-        "utf8",
-      ),
-    ).toBe(stored_code)
-    expect(
-      await Bun.file(
-        join(model_dir, "current-previews", expected_preview_generation, "evidence", "step-response.png"),
-      ).exists(),
-    ).toBe(true)
-    const diagnostic_path = join(
-      model_dir,
-      "current-previews",
-      expected_preview_generation,
-      "candidate-diagnostics.json",
-    )
-    const diagnostic_bundle = JSON.parse(await readFile(diagnostic_path, "utf8"))
-    expect(diagnostic_bundle).toMatchObject({
+    const receipt_path = join(candidate_dir, "simulation", "tscircuit-simulation-results.json")
+    const receipt = JSON.parse(await readFile(receipt_path, "utf8"))
+    expect(receipt).toMatchObject({
       version: 1,
-      status: "failed",
       cases: [
         {
           case_id: "step-response",
-          analysis: "transient",
-          circuit_build_status: "failed",
-          artifacts: {
-            preview: "cases/step-response.preview.json",
-            tsx: "cases/step-response.circuit.tsx",
-          },
+          status: "failed",
+          failure_kind: "build",
         },
       ],
     })
-    const build_diagnostic = diagnostic_bundle.cases[0].diagnostics.find(
-      ({ source }: { source: string }) => source === "tscircuit_build",
-    )
-    expect(build_diagnostic?.message).toContain("fixture tsci viewer build failed")
-    expect(build_diagnostic?.message).not.toContain(root)
+    expect(receipt.cases[0].error).toContain("fixture tsci viewer build failed")
+    expect(receipt.cases[0].error).not.toContain(root)
     expect(
       (caught as { diagnostic?: { artifact_refs?: Array<{ path?: string }> } }).diagnostic?.artifact_refs,
     ).toContainEqual({
-      path: join(candidate_dir, "validation", "candidate-diagnostics.json"),
+      path: receipt_path,
     })
   } finally {
     await rm(root, { recursive: true, force: true })

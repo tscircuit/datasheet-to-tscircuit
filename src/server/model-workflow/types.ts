@@ -99,17 +99,19 @@ export type ModelPipelineOutputs = {
   }
   run_simulations: {
     result_path: string
+    simulation_dir: string
+    source_dir: string
     model_path: string
     model_card_path: string
     manifest_path: string
     contract_path: string
     plan_path: string
     evidence_dir: string
-    passed: boolean
     case_count: number
-    failing_case_ids: string[]
-    /** Redacted typed feedback with aggregate counts and closed-enum repair actions. */
-    repair_feedback?: ModelRepairFeedback
+    simulation_error_case_ids: string[]
+    causality_result_path?: string
+    causality_case_count: number
+    causality_simulation_error_case_ids: string[]
     revision: string
   }
   compare_simulation_outputs: {

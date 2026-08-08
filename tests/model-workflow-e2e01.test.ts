@@ -824,9 +824,14 @@ testWithProductionSimulation(
     })
     expect(await readFile(join(candidate_dir, "model.lib"), "utf8")).toBe(model_source)
     expect(await Bun.file(join(candidate_dir, "model-manifest.json")).exists()).toBe(true)
-    expect(await Bun.file(join(candidate_dir, "validation", "transient_gain", "result.raw")).exists()).toBe(
-      true,
-    )
+    expect(
+      await Bun.file(join(candidate_dir, "simulation", "cases", "transient_gain.circuit.json")).exists(),
+    ).toBe(true)
+    expect(
+      await Bun.file(
+        join(candidate_dir, "simulation", "causality-control", "cases", "transient_gain.circuit.json"),
+      ).exists(),
+    ).toBe(true)
 
     const canonical_plan = JSON.parse(
       await readFile(join(model_dir, "validation-plan.json"), "utf8"),
