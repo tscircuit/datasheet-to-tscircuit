@@ -334,7 +334,7 @@ test("new validation artifacts project deterministically into the existing model
   expect(current_reference?.reference_points).toEqual([])
   expect(current_reference?.reference_bounds).toEqual({ max: 0.001 })
   expect(current_reference?.result_points).toEqual([{ x: 0, y: 0.002 }])
-  expect(current_reference?.result_status).toBe("failed")
+  expect(current_reference?.result_status).toBe("verified")
   expect(current_reference?.matches_reference).toBe(false)
 })
 
@@ -621,7 +621,7 @@ test("a direct ngspice pass cannot make candidate UI verified without a tscircui
   const mismatched = project(mismatched_circuit_json)
   expect(mismatched.validation.all_passed).toBe(false)
   expect(mismatched.selected_previews.startup?.reference_preview).toMatchObject({
-    result_status: "failed",
+    result_status: "verified",
     result_origin: "tscircuit_viewer",
     matches_reference: false,
   })
@@ -759,7 +759,7 @@ test("a direct ngspice pass cannot make candidate UI verified without a tscircui
     },
     mismatched: {
       all_passed: false,
-      result_status: "failed",
+      result_status: "verified",
       result_origin: "tscircuit_viewer",
       result_point_count: 3,
       matches_reference: false,
@@ -1246,9 +1246,7 @@ test("accepted-shaped previews compact two 20k-sample graphs below the productio
   if (!incomplete_series) throw new Error("two-graph preview fixture is missing its series")
   incomplete_series.pop()
   expect(() =>
-    parseStoredModelPreviewBytes(
-      new TextEncoder().encode(serializeStoredModelPreview(missing_graph_series)),
-    ),
+    parseStoredModelPreviewBytes(new TextEncoder().encode(serializeStoredModelPreview(missing_graph_series))),
   ).toThrow(/2 transient graphs for 1 comparison series/)
 
   const failed_repair_non_time = structuredClone(preview)

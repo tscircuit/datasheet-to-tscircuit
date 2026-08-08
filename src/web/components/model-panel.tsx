@@ -1,6 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog"
 import {
-  AlertTriangle,
   CheckCircle2,
   Clock3,
   Download,
@@ -140,118 +139,6 @@ export function getModelHeaderStats(model_run: ModelRun): Array<{
   ]
 }
 
-const SCOPE_QUALITY_COPY = {
-  scalar_only: {
-    label: "Scalar operating points only",
-    description:
-      "No datasheet reference curve was compared. Passing checks do not prove behavior across a range.",
-  },
-  range_checked: {
-    label: "Operating range checked",
-    description: "The model was sampled across a DC or time range, without a point-by-point reference curve.",
-  },
-  curve_attempted: {
-    label: "Reference comparison unavailable",
-    description: "A reference curve was declared, but the simulator produced no finite comparison samples.",
-  },
-  curve_validated: {
-    label: "Reference curves validated",
-    description: "Simulation samples were compared against server-bound datasheet reference curves.",
-  },
-} as const
-
-export function ModelValidationScope({ model_run }: { model_run: ModelRun }) {
-  const validation = model_run.validation
-  const scope = validation?.scope
-  if (!validation || !scope) return null
-
-  const quality = SCOPE_QUALITY_COPY[scope.quality]
-  const failed_benchmarks = validation.benchmarks.filter(({ passed }) => !passed)
-  return (
-    <section
-      className={`model-validation-scope model-validation-scope-${scope.quality}`}
-      aria-label="Model validation scope"
-    >
-      <header>
-        <div>
-          <span>Validation scope</span>
-          <strong>{quality.label}</strong>
-          <small>{quality.description}</small>
-        </div>
-        <dl>
-          <div>
-            <dt>Requirements modeled</dt>
-            <dd>
-              {scope.modeled_requirement_count}/{scope.total_requirement_count}
-            </dd>
-          </div>
-          <div>
-            <dt>Checks passed</dt>
-            <dd>
-              {validation.passing_count}/{validation.benchmark_count}
-            </dd>
-          </div>
-          <div>
-            <dt>Numeric samples</dt>
-            <dd>{scope.validated_sample_count}</dd>
-          </div>
-          <div>
-            <dt>Curve comparisons</dt>
-            <dd>{scope.curve_observation_count}</dd>
-          </div>
-        </dl>
-      </header>
-
-      {(failed_benchmarks.length > 0 ||
-        scope.documented_only_requirements.length > 0 ||
-        scope.limitations.length > 0) && (
-        <div className="model-validation-scope-details">
-          {failed_benchmarks.length > 0 && (
-            <div>
-              <strong>Current candidate failures</strong>
-              <ul>
-                {failed_benchmarks.map((benchmark) => (
-                  <li key={benchmark.benchmark_id}>
-                    <span>{benchmark.title}</span>
-                    <small>
-                      {benchmark.error_message ??
-                        benchmark.series?.find(({ passed }) => !passed)?.error_message ??
-                        "The server-owned comparison did not pass."}
-                    </small>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {scope.documented_only_requirements.length > 0 && (
-            <div>
-              <strong>Not implemented in SPICE</strong>
-              <ul>
-                {scope.documented_only_requirements.map((requirement) => (
-                  <li key={requirement.requirement_id}>
-                    <span>{requirement.title}</span>
-                    <small>{requirement.reason}</small>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {scope.limitations.length > 0 && (
-            <div>
-              <strong>Declared limitations</strong>
-              <ul>
-                {scope.limitations.map((limitation) => (
-                  <li key={limitation}>{limitation}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-    </section>
-  )
-}
-
 function ModelSourceDialog({ model_run, local_run_id }: { model_run: ModelRun; local_run_id?: string }) {
   const development_model = model_run.development_model
   return (
@@ -289,32 +176,6 @@ function ModelSourceDialog({ model_run, local_run_id }: { model_run: ModelRun; l
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-  )
-}
-
-export function ModelCandidateProvenance({ model_run }: { model_run: ModelRun }) {
-  const validation = model_run.validation
-  if (validation?.artifact_state !== "candidate") return null
-  const candidate_revision = validation.model_revision ?? "unknown revision"
-  const accepted_revision = model_run.manifest?.revision
-  const development_revision = model_run.development_model?.manifest.revision
-  return (
-    <section className="model-candidate-provenance" role="status">
-      <AlertTriangle size={16} />
-      <div>
-        <strong>Unaccepted candidate validation</strong>
-        <p>
-          The TSX, reference evidence, graphs, and checks below belong to candidate{" "}
-          <code>{candidate_revision}</code>.{" "}
-          {development_revision
-            ? `The development model dialog shows revision ${development_revision}. `
-            : ""}
-          {accepted_revision
-            ? `Published downloads still refer to accepted revision ${accepted_revision}.`
-            : "No SPICE model has been accepted or attached yet."}
-        </p>
-      </div>
-    </section>
   )
 }
 
@@ -568,10 +429,6 @@ export function ModelPanel({
           {error_message}
         </p>
       )}
-
-      <ModelCandidateProvenance model_run={model_run} />
-
-      <ModelValidationScope model_run={model_run} />
 
       <ModelLivePreview
         job_id={job.job_id}

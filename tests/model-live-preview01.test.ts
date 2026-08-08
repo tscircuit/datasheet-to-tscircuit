@@ -584,7 +584,7 @@ test("failed and cancelled server cases are never labelled as verified", () => {
     }),
   )
 
-  expect(failed_html).toContain("Server validation · failed")
+  expect(failed_html).toContain("Comparison unavailable")
   expect(failed_html).not.toContain("Server-verified model")
   expect(cancelled_html).toContain("Server validation · cancelled")
   expect(cancelled_html).toContain("Validation cancelled")
@@ -670,6 +670,7 @@ test("the comparison header shows metrics and tolerance status", () => {
         ],
         normalized_rmse: 0.4,
         normalized_max_error: 0.75,
+        result_status: "failed",
         matches_reference: false,
         updated_at: "2026-07-22T00:00:00.000Z",
       },
@@ -679,7 +680,9 @@ test("the comparison header shows metrics and tolerance status", () => {
   expect(html).toContain('class="model-comparison-summary"')
   expect(html).toContain("<span>NRMSE</span><strong>40.0%</strong>")
   expect(html).toContain("<span>Peak error</span><strong>75.0%</strong>")
-  expect(html).toContain("Outside curve tolerance")
+  expect(html).toContain("Outside reference tolerance")
+  expect(html).not.toContain("Validation failed")
+  expect(html).not.toContain("Comparison unavailable")
   expect(html).not.toContain("model-reference-mismatch-warning")
 })
 

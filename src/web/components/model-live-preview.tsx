@@ -472,6 +472,9 @@ function SpecificationCheck({
     .filter((value) => Number.isFinite(value))
   const result_min = result_values.length > 0 ? Math.min(...result_values) : undefined
   const result_max = result_values.length > 0 ? Math.max(...result_values) : undefined
+  const comparison_unavailable =
+    preview.result_status === "failed" &&
+    !(result_values.length > 0 && preview.matches_reference !== undefined)
 
   return (
     <div
@@ -511,14 +514,14 @@ function SpecificationCheck({
       </dl>
       {result_values.length === 0 && (
         <p>
-          {preview.result_status === "failed"
-            ? "The server specification check failed before producing a finite result."
+          {comparison_unavailable
+            ? "The simulation did not produce a finite value to compare."
             : preview.result_status === "cancelled"
               ? "The server specification check was cancelled."
               : "The server specification check has no retained result."}
         </p>
       )}
-      {preview.result_status === "failed" && <p>Server validation · failed</p>}
+      {comparison_unavailable && <p>Comparison unavailable</p>}
       {preview.result_status === "cancelled" && <p>Server validation · cancelled</p>}
     </div>
   )
@@ -641,7 +644,9 @@ export function ReferenceGraph({ preview }: { preview?: ModelReferencePreview })
     : []
   const comparison_is_deprecated = preview.result_status === "deprecated" || preview.is_stale
   const comparison_is_unverified = preview.result_status === "unverified"
-  const comparison_is_failed = preview.result_status === "failed"
+  const comparison_is_failed =
+    preview.result_status === "failed" &&
+    !(preview.result_points?.length && preview.matches_reference !== undefined)
   const comparison_is_cancelled = preview.result_status === "cancelled"
   const scale_disparity =
     reference_kind === "curve"
@@ -660,7 +665,7 @@ export function ReferenceGraph({ preview }: { preview?: ModelReferencePreview })
   const result_label = comparison_is_deprecated
     ? "Previous model result · deprecated"
     : comparison_is_failed
-      ? "Server validation · failed"
+      ? "Comparison unavailable"
       : comparison_is_cancelled
         ? "Server validation · cancelled"
         : comparison_is_unverified
@@ -805,7 +810,7 @@ export function ReferenceGraph({ preview }: { preview?: ModelReferencePreview })
           {!preview.result_points && (
             <span className="model-result-pending">
               {comparison_is_failed
-                ? "No waveform: server validation failed"
+                ? "No waveform available for comparison"
                 : comparison_is_cancelled
                   ? "No waveform: server validation cancelled"
                   : reference_kind === "curve"
@@ -825,11 +830,17 @@ function ComparisonSummary({ preview }: { preview?: ModelReferencePreview }) {
   const reference_kind = getModelReferenceKind(preview) ?? "target"
   const is_curve = reference_kind === "curve"
   const comparison_is_deprecated = preview.result_status === "deprecated" || preview.is_stale
+  const has_comparison_result = Boolean(
+    preview.result_points?.length || preview.series?.some(({ result_points }) => result_points?.length),
+  )
+  const comparison_unavailable =
+    preview.result_status === "failed" && !(has_comparison_result && preview.matches_reference !== undefined)
+  const comparison_mismatched = preview.matches_reference === false && has_comparison_result
   const has_summary =
     (is_curve && preview.normalized_rmse !== undefined) ||
     (is_curve && preview.normalized_max_error !== undefined) ||
     comparison_is_deprecated ||
-    preview.result_status === "failed" ||
+    comparison_unavailable ||
     preview.result_status === "cancelled" ||
     preview.matches_reference !== undefined
   if (!has_summary) return null
@@ -862,15 +873,15 @@ function ComparisonSummary({ preview }: { preview?: ModelReferencePreview }) {
           <AlertTriangle size={12} />
           Validation cancelled
         </span>
-      ) : preview.result_status === "failed" ? (
+      ) : comparison_mismatched ? (
         <span className="model-comparison-state is-mismatch" role="status">
           <AlertTriangle size={12} />
-          Validation failed
+          {is_curve ? "Outside reference tolerance" : "Outside datasheet limits"}
         </span>
-      ) : preview.matches_reference === false ? (
+      ) : comparison_unavailable ? (
         <span className="model-comparison-state is-mismatch" role="status">
           <AlertTriangle size={12} />
-          {is_curve ? "Outside curve tolerance" : "Outside datasheet limits"}
+          Comparison unavailable
         </span>
       ) : preview.matches_reference === true ? (
         <span className="model-comparison-state is-match" role="status">
@@ -1166,8 +1177,7 @@ export function ModelLivePreview({
           ]
   const active_source_benchmark_id = preview_entries.find((entry) => {
     const loaded = scoped_cache.previews[entry.benchmark_id]
-    const can_use_live_preview =
-      entry.benchmark_id === live_benchmark_id || entry.benchmark_id === "live"
+    const can_use_live_preview = entry.benchmark_id === live_benchmark_id || entry.benchmark_id === "live"
     const preview = (loaded ?? (can_use_live_preview ? live_preview.preview : undefined))?.circuit_preview
     return Boolean(
       preview?.code &&
@@ -1198,9 +1208,7 @@ export function ModelLivePreview({
             setSourceRuntime((current) => ({
               scope_key: preview_cache_scope,
               circuit_json_by_benchmark: {
-                ...(current.scope_key === preview_cache_scope
-                  ? current.circuit_json_by_benchmark
-                  : {}),
+                ...(current.scope_key === preview_cache_scope ? current.circuit_json_by_benchmark : {}),
                 [active_source_benchmark_id]: runtime_circuit_json,
               },
               errors: current.scope_key === preview_cache_scope ? current.errors : {},
@@ -1256,9 +1264,7 @@ export function ModelLivePreview({
                 key={`${preview_cache_scope}:${entry.benchmark_id}:${displayed_circuit?.source_file ?? "pending"}`}
                 preview={displayed_circuit}
                 show_analog_simulation={hasRunnableAnalogPreviewBundle(displayed_bundle)}
-                runtime_circuit_json={
-                  scoped_source_runtime.circuit_json_by_benchmark[entry.benchmark_id]
-                }
+                runtime_circuit_json={scoped_source_runtime.circuit_json_by_benchmark[entry.benchmark_id]}
                 runtime_error={scoped_source_runtime.errors[entry.benchmark_id]}
               />
               <ModelDatasheetReferencePane
