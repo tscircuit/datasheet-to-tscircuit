@@ -348,7 +348,7 @@ test("failed candidate diagnostics are visible while repair is still running", (
   expect(html).toContain("Viewer produced no completed transient waveform.")
 })
 
-test("model panel keeps compact progress without rendering the execution trace", () => {
+test("model panel keeps pipeline progress without duplicating agent or task history", () => {
   const timestamp = "2026-08-04T00:00:00.000Z"
   const html = renderToStaticMarkup(
     createElement(ModelPanel, {
@@ -419,13 +419,15 @@ test("model panel keeps compact progress without rendering the execution trace",
     } as Parameters<typeof ModelPanel>[0]),
   )
 
-  expect(html).toContain("Generating candidate")
   expect(html).toContain("1/2 stages")
   expect(html).toContain("Waiting for benchmark TSX")
   expect(html).toContain("Waiting for analog simulation")
   expect(html).toContain("Reference graph comparison")
   expect(html).not.toContain("Model execution trace")
   expect(html).not.toContain("internal only stage")
+  expect(html).not.toContain("Generating candidate")
+  expect(html).not.toContain("Current task")
+  expect(html).not.toContain("Previous tasks")
 })
 
 test("model panel offers to restart successful SPICE generation", () => {

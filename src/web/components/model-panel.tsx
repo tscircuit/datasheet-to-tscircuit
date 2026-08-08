@@ -1,9 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog"
-import * as Popover from "@radix-ui/react-popover"
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronDown,
   Clock3,
   Download,
   FileCode2,
@@ -16,7 +14,7 @@ import {
   X,
 } from "lucide-react"
 import { useEffect, useState } from "react"
-import type { Job, ModelProgressPhase, ModelRun, ModelRunStatus } from "@/shared/job-types"
+import type { Job, ModelRun, ModelRunStatus } from "@/shared/job-types"
 import {
   getModelPipelineElapsedTime,
   getModelPipelineProgress,
@@ -59,40 +57,6 @@ function getStatusCopy(model_run: ModelRun): string {
   return STATUS_COPY[model_run.status]
 }
 
-function getProgressPhaseCopy(model_run: ModelRun): string {
-  if (
-    model_run.progress?.phase === "timed_out" &&
-    !model_run.progress.message.toLowerCase().includes("no output")
-  ) {
-    return "Ran out of iterations"
-  }
-  return PROGRESS_PHASE_COPY[model_run.progress?.phase ?? "queued"]
-}
-
-const PROGRESS_PHASE_COPY: Record<ModelProgressPhase, string> = {
-  queued: "Queued",
-  characterizing: "Characterizing device",
-  designing_validation: "Designing validation",
-  generating_model: "Generating model",
-  repairing: "Repairing model",
-  publishing: "Publishing model",
-  extracting_datasheet: "Reading datasheet",
-  digitizing_graphs: "Digitizing graphs",
-  preparing_benchmarks: "Preparing references",
-  waiting_for_component: "Waiting for component",
-  locking_benchmarks: "Locking benchmarks",
-  building_baseline: "Building baseline",
-  simulating: "Simulating",
-  scoring: "Scoring",
-  refining: "Refining model",
-  finalizing: "Finalizing champion",
-  validating: "Validating champion",
-  complete: "Complete",
-  timed_out: "Timed out",
-  failed: "Failed",
-  cancelled: "Stopped",
-}
-
 function formatDuration(milliseconds: number): string {
   const total_seconds = Math.max(0, Math.floor(milliseconds / 1000))
   const hours = Math.floor(total_seconds / 3600)
@@ -101,12 +65,6 @@ function formatDuration(milliseconds: number): string {
   return hours > 0
     ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
     : `${minutes}:${String(seconds).padStart(2, "0")}`
-}
-
-function formatProgressTime(value: string): string {
-  const date = new Date(value)
-  if (!Number.isFinite(date.valueOf())) return "now"
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 }
 
 export function getModelMatchMetrics(model_run: ModelRun): {
@@ -291,56 +249,6 @@ export function ModelValidationScope({ model_run }: { model_run: ModelRun }) {
         </div>
       )}
     </section>
-  )
-}
-
-function PreviousTasks({ model_run, current_task }: { model_run: ModelRun; current_task: string }) {
-  const history = model_run.progress_history
-    .filter((event) => event.sequence !== model_run.progress?.sequence)
-    .slice(-8)
-    .reverse()
-
-  return (
-    <Popover.Root>
-      <Popover.Trigger asChild>
-        <button
-          className="model-header-stat model-current-task-stat model-history-trigger"
-          type="button"
-          disabled={history.length === 0}
-          title={history.length === 0 ? "No previous tasks" : "Show previous tasks"}
-        >
-          <span>Current task</span>
-          <span className="model-current-task-row">
-            <strong title={current_task}>{current_task}</strong>
-            <ChevronDown size={18} />
-          </span>
-          <small>
-            {getProgressPhaseCopy(model_run)}
-            {model_run.progress ? ` · updated ${formatProgressTime(model_run.progress.updated_at)}` : ""}
-          </small>
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content className="model-history-popover" align="start" side="bottom" sideOffset={3}>
-          <header>
-            <strong>Previous tasks</strong>
-            <small>{history.length} recent</small>
-          </header>
-          <ol>
-            {history.map((event) => (
-              <li key={`${event.sequence}-${event.updated_at}`}>
-                <i />
-                <span>
-                  <strong>{PROGRESS_PHASE_COPY[event.phase]}</strong>
-                  <small>{event.message}</small>
-                </span>
-                <time dateTime={event.updated_at}>{formatProgressTime(event.updated_at)}</time>
-              </li>
-            ))}
-          </ol>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
   )
 }
 
@@ -577,7 +485,6 @@ export function ModelPanel({
   const is_running = !model_run.is_complete
   const is_restartable = model_run.is_complete
   const is_waiting = model_run.status === "queued" || model_run.status === "waiting_for_component"
-  const current_task = model_run.error_message ?? model_run.progress?.message ?? getStatusCopy(model_run)
   const header_stats = getModelHeaderStats(model_run)
   const is_paused = isModelRunPaused(model_run)
 
@@ -607,7 +514,6 @@ export function ModelPanel({
               <strong>{stat.value}</strong>
             </div>
           ))}
-          <PreviousTasks model_run={model_run} current_task={current_task} />
         </section>
 
         <div className="model-header-actions">
