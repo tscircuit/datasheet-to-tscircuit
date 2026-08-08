@@ -181,6 +181,11 @@ test("the server runs and reruns Local tasks in their selected regular job", asy
     expect(rerun.local_run.target_job_id).toBe("local-api-job")
     const completedRerun = await waitForLocalCompletion(handler, rerun.local_run.local_run_id)
     expect(completedRerun.local_run.status).toBe("completed")
+
+    const latestListResponse = await handleResponse(handler, new Request("http://localhost/api/local-runs"))
+    const latestListed = (await latestListResponse.json()) as { local_runs: LocalRunSummary[] }
+    expect(latestListed.local_runs).toHaveLength(1)
+    expect(latestListed.local_runs[0]?.local_run_id).toBe(rerun.local_run.local_run_id)
   } finally {
     await rm(rootDir, { recursive: true, force: true })
   }

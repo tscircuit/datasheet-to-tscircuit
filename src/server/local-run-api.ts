@@ -61,6 +61,20 @@ function errorResponse(status: number, error_code: string, message: string): Res
   return Response.json({ error: { error_code, message } }, { status })
 }
 
+/** The Local sidebar lists mutable jobs, not every execution that changed each job. */
+function latestLocalRunPerJob(
+  localRuns: Awaited<ReturnType<typeof listLocalRuns>>,
+): Awaited<ReturnType<typeof listLocalRuns>> {
+  const seenJobIds = new Set<string>()
+  return localRuns.filter((summary) => {
+    if (summary.version !== 2 || !summary.target_job_id || seenJobIds.has(summary.target_job_id)) {
+      return false
+    }
+    seenJobIds.add(summary.target_job_id)
+    return true
+  })
+}
+
 function snapshotForPipeline(input: {
   pipelineId: RegisteredPipelineId
   jobId: string
@@ -235,9 +249,7 @@ export function createLocalRunApiHandler(context: LocalRunApiContext) {
     const requestUrl = new URL(request.url)
 
     if (requestUrl.pathname === "/api/local-runs" && request.method === "GET") {
-      const local_runs = (await listLocalRuns(context.local_runs_root)).filter(
-        (summary) => summary.version === 2,
-      )
+      const local_runs = latestLocalRunPerJob(await listLocalRuns(context.local_runs_root))
       for (const summary of [...local_runs].reverse()) {
         void synchronize(summary).catch((error) => {
           console.error("[local-run] checkpoint_refresh_failed", {

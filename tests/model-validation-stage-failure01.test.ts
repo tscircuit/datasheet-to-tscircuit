@@ -6,6 +6,7 @@ import type { AgentClient } from "@/server/infrastructure/agent"
 import type { ProcessRunner } from "@/server/infrastructure/process"
 import { JobStore } from "@/server/job-store"
 import { ModelRunStore } from "@/server/model-run-store"
+import { repairModelStage } from "@/server/model-workflow/stages/repair-model"
 import { runSimulationsStage } from "@/server/model-workflow/stages/validate-model"
 import {
   createModelManifest,
@@ -13,7 +14,11 @@ import {
   type ModelContract,
   ModelStrategyRegistry,
 } from "@/server/modeling"
-import { type NgspiceExecutor, parseAgentValidationPlan } from "@/server/spice-validation"
+import {
+  type NgspiceExecutor,
+  parseAgentValidationPlan,
+  type ValidationRunResult,
+} from "@/server/spice-validation"
 
 const model_interface = {
   version: 1 as const,
@@ -318,6 +323,160 @@ test("Run Simulations uses only tsci and retains execution failure without compa
     ).toContainEqual({
       path: receipt_path,
     })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("Repair completes with the best candidate when its quality budget expires", async () => {
+  const root = await mkdtemp(join(tmpdir(), "model-repair-quality-budget-"))
+  try {
+    const job_dir = join(root, "job")
+    const model_dir = join(job_dir, "spice")
+    const candidate_dir = join(model_dir, "candidates", "candidate-1")
+    const source_dir = join(candidate_dir, "simulation-tsx")
+    const validation_dir = join(candidate_dir, "validation")
+    const evidence_dir = join(model_dir, "attempts", "attempt-1", "evidence")
+    const contract_path = join(model_dir, "attempts", "attempt-1", "model-contract.json")
+    const plan_path = join(model_dir, "attempts", "attempt-1", "validation-plan.json")
+    const model_path = join(candidate_dir, "model.lib")
+    const model_card_path = join(candidate_dir, "model-card.md")
+    const manifest_path = join(candidate_dir, "model-manifest.json")
+    const result_path = join(validation_dir, "validation-results.json")
+    const quality_error = {
+      kind: "comparison" as const,
+      code: "curve_tolerance_exceeded",
+      message: "The modeled response remains outside its curve tolerance.",
+    }
+    const result: ValidationRunResult = {
+      version: 1,
+      passed: false,
+      hashes: {
+        plan_sha256: "1".repeat(64),
+        model_sha256: "2".repeat(64),
+        manifest_sha256: "3".repeat(64),
+      },
+      cases: [
+        {
+          case_id: "step-response",
+          status: "failed",
+          analysis: "transient",
+          series: [
+            {
+              observation_id: "output_voltage",
+              type: "voltage",
+              unit: "V",
+              scale: "linear",
+              points: [
+                { x: 0, y: 0 },
+                { x: 0.001, y: 0.5 },
+              ],
+              passed: false,
+              metrics: { sample_count: 2, normalized_rmse: 0.5, normalized_max_error: 0.6 },
+              errors: [quality_error],
+            },
+          ],
+          errors: [quality_error],
+          elapsed_ms: 1,
+          netlist_sha256: "4".repeat(64),
+          raw_sha256: "5".repeat(64),
+        },
+      ],
+      errors: [quality_error],
+    }
+
+    await Promise.all([
+      mkdir(source_dir, { recursive: true }),
+      mkdir(validation_dir, { recursive: true }),
+      mkdir(evidence_dir, { recursive: true }),
+    ])
+    await Promise.all([
+      Bun.write(join(model_dir, "AGENTS.md"), "# Repair fixture\n"),
+      Bun.write(join(model_dir, "model-interface.json"), `${JSON.stringify(model_interface)}\n`),
+      Bun.write(contract_path, `${JSON.stringify(contract)}\n`),
+      Bun.write(plan_path, `${JSON.stringify(plan)}\n`),
+      Bun.write(model_path, generated.source),
+      Bun.write(model_card_path, generated.card),
+      Bun.write(manifest_path, `${JSON.stringify(generated.manifest)}\n`),
+      Bun.write(result_path, `${JSON.stringify(result)}\n`),
+      Bun.write(join(validation_dir, "validation-plan.json"), `${JSON.stringify(plan)}\n`),
+      Bun.write(join(validation_dir, "candidate-diagnostics.json"), "{}\n"),
+      Bun.write(join(validation_dir, "model-ui.json"), "{}\n"),
+    ])
+
+    const model_run_store = new ModelRunStore()
+    model_run_store.createModelRun({
+      model_run_id: "repair_quality_budget",
+      job_id: "repair_quality_job",
+      model_dir,
+      effort_multiplier: 1,
+    })
+    let agent_calls = 0
+    const outcome = await repairModelStage.execute({
+      run_id: "repair_quality_budget",
+      pipeline_id: "spice_generation",
+      stage_id: "repair_spice_model",
+      debug_dir: join(model_dir, "debug"),
+      context: {
+        model_run_id: "repair_quality_budget",
+        job_id: "repair_quality_job",
+        job_dir,
+        model_dir,
+        use_openai: false,
+        repair_budget_ms: 100,
+        invocation_id: "repair-quality-invocation",
+      },
+      services: {
+        job_store: new JobStore(),
+        model_run_store,
+        agent_client: {
+          async run(input) {
+            agent_calls += 1
+            await new Promise<never>((_resolve, reject) => {
+              const rejectForAbort = () => reject(input.signal.reason)
+              if (input.signal.aborted) rejectForAbort()
+              else input.signal.addEventListener("abort", rejectForAbort, { once: true })
+            })
+          },
+        },
+        process_runner: {
+          async run() {
+            throw new Error("tscircuit must not run before a repair candidate exists")
+          },
+        },
+        strategy_registry: new ModelStrategyRegistry(),
+        tsci_bin: "fixture-tsci",
+      },
+      dependency_outputs: {
+        compare_simulation_outputs: {
+          result_path,
+          model_path,
+          model_card_path,
+          manifest_path,
+          contract_path,
+          plan_path,
+          evidence_dir,
+          passed: false,
+          case_count: 1,
+          failing_case_ids: ["step-response"],
+          revision: generated.manifest.revision,
+        },
+      },
+      signal: new AbortController().signal,
+    })
+
+    expect(agent_calls).toBe(1)
+    expect(outcome).toMatchObject({
+      status: "completed",
+      output: {
+        passed: false,
+        revision: generated.manifest.revision,
+        model_path,
+        result_path,
+      },
+      diagnostics: [{ code: "model_quality_target_not_met", severity: "warning" }],
+    })
+    expect(model_run_store.getModelRun("repair_quality_budget")?.repair_started_at).toBeUndefined()
   } finally {
     await rm(root, { recursive: true, force: true })
   }

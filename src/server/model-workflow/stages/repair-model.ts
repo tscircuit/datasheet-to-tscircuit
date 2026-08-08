@@ -27,9 +27,12 @@ function budgetSignal(parent: AbortSignal, remaining_ms: number): AbortSignal {
   return AbortSignal.any([parent, AbortSignal.timeout(Math.max(1, Math.floor(remaining_ms)))])
 }
 
-function budgetExpired(error: unknown, parent: AbortSignal, deadline: number): boolean {
-  if (parent.aborted) return false
-  return Date.now() >= deadline || (error instanceof DOMException && error.name === "TimeoutError")
+function budgetExpired(error: unknown, parent: AbortSignal, attempt: AbortSignal): boolean {
+  if (parent.aborted || !attempt.aborted) return false
+  return (
+    error === attempt.reason ||
+    (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError"))
+  )
 }
 
 export const repairModelStage = defineModelStage({
@@ -158,7 +161,7 @@ export const repairModelStage = defineModelStage({
               appendModelLog(services.model_run_store, context.model_run_id, stream, message),
           })
         } catch (error) {
-          if (budgetExpired(error, signal, repair_started_at + repair_budget_ms)) break
+          if (budgetExpired(error, signal, attempt_signal)) break
           throw error
         }
 
@@ -192,7 +195,7 @@ export const repairModelStage = defineModelStage({
             fixture_policy: "repairable",
           })
         } catch (error) {
-          if (budgetExpired(error, signal, repair_started_at + repair_budget_ms)) break
+          if (budgetExpired(error, signal, attempt_signal)) break
           throw error
         }
 
@@ -289,20 +292,51 @@ export const repairModelStage = defineModelStage({
     }
 
     const repair_elapsed_ms = Date.now() - repair_started_at
-    throw new PipelineError({
-      code: "model_validation_failed",
-      message:
-        `Model and TSX did not pass the immutable reference plan within the ${Math.ceil(initial_repair_budget_ms / 60_000)} minute repair budget after ${attempted_repairs} candidate(s).\n` +
-        formatModelRepairFeedback(repair_feedback),
-      stage_id: "repair_spice_model",
-      operation: "diagnose_repair_and_validate_with_tscircuit",
-      artifact_refs: [
-        { path: previous_candidate.result_path },
-        { path: previous_candidate.diagnostic_path },
-        { path: previous_candidate.model_path },
+    const quality_message =
+      `Repair completed its ${Math.ceil(initial_repair_budget_ms / 60_000)} minute budget after ${attempted_repairs} candidate(s), but the best model and TSX remain outside the validation target.\n` +
+      formatModelRepairFeedback(repair_feedback)
+    const quality_hint =
+      `The best complete candidate remains visible. Repair used ${Math.ceil(repair_elapsed_ms / 1_000)} seconds without changing any reference artifact.`
+    await appendModelLog(
+      services.model_run_store,
+      context.model_run_id,
+      "system",
+      `${quality_message}\n${quality_hint}\n`,
+    )
+    return {
+      status: "completed",
+      output: {
+        result_path: previous_candidate.result_path,
+        model_path: previous_candidate.model_path,
+        model_card_path: previous_candidate.model_card_path,
+        manifest_path: previous_candidate.manifest_path,
+        contract_path: comparison.contract_path,
+        plan_path: comparison.plan_path,
+        evidence_dir: comparison.evidence_dir,
+        passed: false,
+        repair_attempts: attempted_repairs,
+        repair_elapsed_ms,
+        revision: previous_candidate.revision,
+      },
+      diagnostics: [
+        {
+          code: "model_quality_target_not_met",
+          severity: "warning",
+          message: quality_message,
+          stage_id: "repair_spice_model",
+          operation: "diagnose_repair_and_validate_with_tscircuit",
+          artifact_refs: [
+            { path: previous_candidate.result_path },
+            { path: previous_candidate.diagnostic_path },
+            { path: previous_candidate.model_path },
+          ],
+          entity_refs: [{ entity_type: "model_revision", entity_id: previous_candidate.revision }],
+          cause_chain: [],
+          hint: quality_hint,
+          retryable: false,
+        },
       ],
-      entity_refs: [{ entity_type: "model_revision", entity_id: previous_candidate.revision }],
-      hint: `The best complete candidate remains visible. Repair used ${Math.ceil(repair_elapsed_ms / 1_000)} seconds without changing any reference artifact.`,
-    })
+      metrics: { repair_attempts: attempted_repairs, repair_elapsed_ms },
+    }
   },
 })
