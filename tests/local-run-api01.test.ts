@@ -10,6 +10,7 @@ import { projectCompletedLocalTaskModelRun } from "@/server/local-runs"
 import { ModelRunStore } from "@/server/model-run-store"
 import { retainPipelineTaskInputFiles } from "@/server/pipeline"
 import type { LocalRunDetail, LocalRunSummary } from "@/shared/local-run"
+import { isModelRunPaused } from "@/shared/model-run-status"
 import type { PipelineTaskInputEnvelope } from "@/shared/pipeline-types"
 
 async function createPrepareInput(rootDir: string): Promise<string> {
@@ -94,6 +95,19 @@ test("a completed task-only SPICE run is not presented as an interrupted full pi
       status: "completed",
       task_id: "create_comparison_graphs",
       completed_at: "2026-08-07T18:02:20.132Z",
+      stage_results: {
+        create_comparison_graphs: {
+          stage_id: "create_comparison_graphs",
+          status: "completed",
+          debug_dir: "/private/workspace/create-comparison-graphs",
+        },
+        publish: {
+          stage_id: "publish",
+          status: "skipped",
+          debug_dir: "/private/workspace/publish",
+          reason: "Stage was not selected for this isolated pipeline invocation",
+        },
+      },
     } as LocalRunSummary,
     model_run: {
       model_run_id: "model-local",
@@ -133,6 +147,13 @@ test("a completed task-only SPICE run is not presented as an interrupted full pi
     phase: "complete",
     message: "Local task create_comparison_graphs completed",
   })
+  expect(projection?.update.pipeline?.stage_results.publish?.status).toBe("skipped")
+  expect(
+    isModelRunPaused({
+      status: projection!.update.status,
+      pipeline: projection!.update.pipeline,
+    }),
+  ).toBe(true)
 })
 
 test("the server lists CLI Local runs, displays their output, and starts another Local run", async () => {

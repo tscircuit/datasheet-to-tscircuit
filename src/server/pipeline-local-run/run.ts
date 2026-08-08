@@ -31,6 +31,7 @@ import { ModelStrategyRegistry } from "../modeling"
 import {
   loadPipelineTaskInputBundle,
   PipelineError,
+  projectPublicPipelineSnapshot,
   runPipeline,
   type PipelineTaskInputBundle,
 } from "../pipeline"
@@ -275,6 +276,7 @@ async function executePipeline(input: {
     })) as PipelineRunResult<PipelineOutputMap>
   }
   if (input.pipelineId === "spice_generation") {
+    const context = modelContext(input.local.context)
     const services: ModelPipelineServices = {
       job_store: input.jobStore,
       model_run_store: input.modelRunStore,
@@ -289,7 +291,7 @@ async function executePipeline(input: {
       definition: MODEL_PIPELINE,
       run_id: input.local.localRunId,
       workspace_dir: input.runDir,
-      context: modelContext(input.local.context),
+      context,
       services,
       task_input_root: input.local.jobDir,
       target: executionTarget<ModelPipelineOutputs, ModelPipelineContext, ModelPipelineServices>({
@@ -298,6 +300,15 @@ async function executePipeline(input: {
         taskId: input.taskId,
         dependencyOutputs: input.local.dependencyOutputs,
       }),
+      on_snapshot: (snapshot) => {
+        input.modelRunStore.updateModelRun(context.model_run_id, {
+          pipeline: projectPublicPipelineSnapshot({
+            snapshot,
+            artifact_root: input.local.jobDir,
+            private_roots: [context.model_dir, input.runDir],
+          }),
+        })
+      },
     })) as PipelineRunResult<PipelineOutputMap>
   }
   throw new Error(`Unknown pipeline ${input.pipelineId}`)

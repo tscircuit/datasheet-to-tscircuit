@@ -63,6 +63,7 @@ export type ModelRunUpdate = Partial<
     | "completed_at"
     | "current_invocation_id"
     | "iteration"
+    | "development_model"
     | "model_source"
     | "manifest"
     | "validation"
@@ -127,6 +128,7 @@ function getPublicModelRun(record: ModelRunRecord): ModelRun {
     current_invocation_id: record.current_invocation_id,
     iteration: record.iteration,
     logs: [...record.logs],
+    development_model: record.development_model,
     model_source: record.model_source,
     manifest: record.manifest,
     validation: record.validation,
@@ -399,6 +401,17 @@ export class ModelRunStore {
     }
     return this.mutateAndPublish(record, (candidate) => {
       candidate.preview_options = preview_options
+    })
+  }
+
+  /** Projects the current generated candidate without changing accepted publication fields. */
+  projectDevelopmentModel(
+    model_run_id: string,
+    development_model: NonNullable<ModelRun["development_model"]>,
+  ): ModelRun {
+    const record = this.requireRecord(model_run_id)
+    return this.mutateAndPublish(record, (candidate) => {
+      candidate.development_model = development_model
     })
   }
 

@@ -2862,6 +2862,7 @@ a {
   color: var(--green);
 }
 
+.model-status-paused .model-status-label,
 .model-status-timed_out .model-status-label,
 .model-status-failed .model-status-label {
   color: #b45309;
@@ -2971,6 +2972,8 @@ a {
   color: #16804a;
 }
 
+.model-status-paused .model-error-stat > strong,
+.model-status-paused .model-match-stat > strong,
 .model-status-failed .model-error-stat > strong,
 .model-status-failed .model-match-stat > strong,
 .model-status-timed_out .model-error-stat > strong,

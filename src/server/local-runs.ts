@@ -2,6 +2,7 @@ import { lstat, mkdir, readFile, readdir, realpath } from "node:fs/promises"
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { Job, ModelProgress, ModelRun } from "@/shared/job-types"
 import type { LocalRunMode, LocalRunStatus, LocalRunSummary } from "@/shared/local-run"
+import { projectLocalPipelineSnapshot } from "@/shared/local-run-pipeline"
 import { JobStore } from "./job-store"
 import { restorePersistedJobs } from "./job-restorer"
 import { ModelRunStore } from "./model-run-store"
@@ -146,7 +147,7 @@ export function projectCompletedLocalTaskModelRun(input: { summary: LocalRunSumm
   | {
       update: Pick<
         ModelRun,
-        "status" | "is_complete" | "has_errors" | "error_message" | "warnings" | "completed_at"
+        "status" | "is_complete" | "has_errors" | "error_message" | "warnings" | "completed_at" | "pipeline"
       >
       progress: ModelProgress
     }
@@ -169,6 +170,7 @@ export function projectCompletedLocalTaskModelRun(input: { summary: LocalRunSumm
       error_message: undefined,
       warnings: [...new Set([...(input.model_run.warnings ?? []), warning])],
       completed_at,
+      pipeline: projectLocalPipelineSnapshot(input.summary),
     },
     progress: {
       sequence: (input.model_run.progress?.sequence ?? 0) + 1,
