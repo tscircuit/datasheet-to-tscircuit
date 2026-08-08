@@ -27,11 +27,10 @@ import type {
 import { ModelStrategyRegistry } from "../modeling"
 import {
   PipelineError,
+  type PipelineTaskInputBundle,
   projectPublicPipelineSnapshot,
   runPipeline,
-  type PipelineTaskInputBundle,
 } from "../pipeline"
-import { executeLocalNgspice } from "../spice-validation"
 import type { LocalWorkspace } from "./workspace"
 
 function requiredString({
@@ -92,7 +91,7 @@ function modelContext(record: Readonly<Record<string, PipelineJsonValue>>): Mode
     job_dir: requiredString({ record, key: "job_dir" }),
     model_dir: requiredString({ record, key: "model_dir" }),
     use_openai: requiredBoolean({ record, key: "use_openai" }),
-    max_repair_attempts: requiredNumber({ record, key: "max_repair_attempts" }),
+    repair_budget_ms: requiredNumber({ record, key: "repair_budget_ms" }),
     invocation_id: requiredString({ record, key: "invocation_id" }),
   }
 }
@@ -301,8 +300,6 @@ export async function executePipeline(input: {
       process_runner: processRunner,
       strategy_registry: new ModelStrategyRegistry(),
       tsci_bin: tsciBin,
-      ngspice_bin: process.env.NGSPICE_BIN?.trim() || "ngspice",
-      ngspice_executor: executeLocalNgspice,
     }
     return (await runPipeline({
       definition: MODEL_PIPELINE,

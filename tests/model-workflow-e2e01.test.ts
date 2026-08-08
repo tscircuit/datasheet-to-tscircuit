@@ -18,14 +18,14 @@ import { restorePersistedJobs } from "@/server/job-restorer"
 import { ensureJobTscircuitRuntimeConfig } from "@/server/job-scaffold"
 import { JobStore } from "@/server/job-store"
 import { ModelRunStore } from "@/server/model-run-store"
-import { parseModelInterface, readGeneratedModel } from "@/server/modeling"
-import { resolveBenchmarkReferenceImage } from "@/server/modeling/reference-image"
-import type { ValidationPlan } from "@/server/spice-validation"
 import { runModel } from "@/server/model-workflow"
 import {
   createModelTrainingCheckReceipt,
   MODEL_TRAINING_CHECK_RECEIPT_FILE,
 } from "@/server/model-workflow/model-training-check"
+import { parseModelInterface, readGeneratedModel } from "@/server/modeling"
+import { resolveBenchmarkReferenceImage } from "@/server/modeling/reference-image"
+import type { ValidationPlan } from "@/server/spice-validation"
 import { publishCommittedEvidenceFixture } from "./fixtures/committed-evidence"
 
 const ngspice_path = Bun.which("ngspice")
@@ -397,9 +397,6 @@ function deterministicAgent(calls: string[]): AgentClient {
         return { attempts: 1, duration_ms: 1, output_tail: "" }
       }
       if (input.phase_label === "SPICE model generation") {
-        const generated_validation_plan = JSON.parse(
-          await Bun.file(join(input.workspace, "model-training-plan.json")).text(),
-        ) as typeof validation_plan
         await Promise.all([
           Bun.write(join(input.workspace, "model.lib"), model_source),
           Bun.write(
@@ -417,51 +414,16 @@ function deterministicAgent(calls: string[]): AgentClient {
         const candidate_receipt = {
           version: 1 as const,
           status: "passed" as const,
-          checks: ["model_contract", "model_card", "ngspice_smoke"] as const,
+          checks: ["model_contract", "model_card", "static_source"] as const,
           revision: generated.manifest.revision,
           entry_name: generated.manifest.entry_name,
           pin_count: generated.manifest.pins.length,
           model_card_sha256: createHash("sha256").update(generated.card).digest("hex"),
         }
-        const training_receipt = await createModelTrainingCheckReceipt({
-          workspace: input.workspace,
-          candidate: candidate_receipt,
-          training_validation: {
-            version: 1,
-            status: "passed",
-            cases: generated_validation_plan.cases.map((validation_case) => {
-              const series = validation_case.observations.map((observation) => ({
-                observation_id: observation.id,
-                status: "passed" as const,
-                metrics: {
-                  sample_count: 2,
-                  normalized_max_error: 0,
-                  normalized_rmse: 0,
-                },
-                samples: [
-                  { x: 0, reference_y: 0, simulated_y: 0, error: 0 },
-                  { x: 0.001, reference_y: 2, simulated_y: 2, error: 0 },
-                ],
-                error_codes: [],
-              }))
-              return {
-                case_id: validation_case.id,
-                status: "passed" as const,
-                server_series: series,
-                viewer_series: series,
-                error_codes: [],
-              }
-            }),
-            error_codes: [],
-          },
-        })
-        await Promise.all([
-          Bun.write(join(input.workspace, ".candidate-check.json"), `${JSON.stringify(candidate_receipt)}\n`),
-          Bun.write(
-            join(input.workspace, MODEL_TRAINING_CHECK_RECEIPT_FILE),
-            `${JSON.stringify(training_receipt)}\n`,
-          ),
-        ])
+        await Bun.write(
+          join(input.workspace, ".candidate-check.json"),
+          `${JSON.stringify(candidate_receipt)}\n`,
+        )
       } else {
         throw new Error(`Unexpected agent phase: ${input.phase_label}`)
       }

@@ -301,7 +301,7 @@ test("a failed candidate bundle is atomically projected into the live run withou
       },
     },
     circuit_preview: { source_file: "validation/cases/output.circuit.tsx" },
-    reference_preview: { benchmark_id: "output", result_status: "failed" },
+    reference_preview: { benchmark_id: "output", result_status: "verified", matches_reference: false },
   })
   expect(
     await loadStoredModelPreview({
@@ -312,7 +312,7 @@ test("a failed candidate bundle is atomically projected into the live run withou
       current_preview_generation: `fixture-${failed.manifest.revision}`,
       current_model_revision: failed.manifest.revision,
     }),
-  ).toMatchObject({ reference_preview: { result_status: "failed" } })
+  ).toMatchObject({ reference_preview: { result_status: "verified", matches_reference: false } })
   expect(await Bun.file(join(model_dir, "model.lib")).exists()).toBe(false)
   expect(await Bun.file(join(model_dir, "current-preview.json")).exists()).toBe(true)
   expect(

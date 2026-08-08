@@ -3,9 +3,9 @@ import { TsciAgentClient } from "../src/server/infrastructure/agent"
 import {
   BunProcessRunner,
   ProcessError,
+  type ProcessRunner,
   type ProcessRunRequest,
   type ProcessRunResult,
-  type ProcessRunner,
 } from "../src/server/infrastructure/process"
 
 describe("BunProcessRunner", () => {
@@ -314,12 +314,7 @@ test("TsciAgentClient confines model candidates to scoped read/write tools", asy
     expect(request.command).toContain("--no-context-files")
     expect(request.command).toContain("--system-prompt")
     expect(request.command).toContain("--append-system-prompt")
-    expect(request.command).toContain(
-      "workspace_read,model_output_write,fit_model_parameters,check_model_candidate",
-    )
-    expect(request.env).toMatchObject({
-      DATASHEET_MODEL_CHECK_NGSPICE_BIN: "/trusted/bin/ngspice",
-    })
+    expect(request.command).toContain("workspace_read,model_output_write,check_model_candidate")
     const extension_index = request.command.indexOf("--extension")
     expect(request.command[extension_index + 1]).toEndWith("model-candidate-tools-extension.ts")
   }

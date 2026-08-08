@@ -17,6 +17,7 @@ import type { Job, ModelRun, ModelRunStatus } from "@/shared/job-types"
 import {
   getModelPipelineElapsedTime,
   getModelPipelineProgress,
+  getModelRepairElapsedTime,
   isModelRunPaused,
 } from "@/shared/model-run-status"
 import { isRetainedAcceptedWarning } from "@/shared/model-warnings"
@@ -34,7 +35,7 @@ const STATUS_COPY: Record<ModelRunStatus, string> = {
   cancelling: "Stopping",
   cancelled: "Stopped",
   complete: "Validated",
-  timed_out: "Ran out of iterations",
+  timed_out: "Repair time exhausted",
   failed: "Failed",
 }
 
@@ -270,7 +271,7 @@ export function ModelPanel({
   const [now, setNow] = useState(Date.now())
 
   useEffect(() => {
-    if (!model_run?.segment_started_at || model_run.is_complete) return
+    if ((!model_run?.segment_started_at && !model_run?.repair_started_at) || model_run.is_complete) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [model_run])
@@ -294,12 +295,12 @@ export function ModelPanel({
     return (
       <section className="model-start-card">
         <span className="eyebrow">
-          <FlaskConical size={14} /> SPICE model generator · ngspice validation
+          <FlaskConical size={14} /> SPICE model generator · tscircuit validation
         </span>
         <h2>Build and validate a simulation model.</h2>
         <p>
           A typed pipeline characterizes the datasheet, designs a declarative fixture plan, generates the
-          model, and validates it with server-compiled ngspice circuits. The component interface, test plan,
+          model, and validates it with server-owned tscircuit simulations. The component interface, test plan,
           scoring, and publication stay server-owned.
         </p>
         <fieldset className="effort-picker" aria-label="Modeling effort">
@@ -311,7 +312,7 @@ export function ModelPanel({
               onClick={() => setEffort(value)}
             >
               <strong>{value}×</strong>
-              <small>{value === 1 ? "1 repair attempt" : `Up to ${value} repair attempts`}</small>
+              <small>{value * 30} min repair</small>
             </button>
           ))}
         </fieldset>
@@ -341,6 +342,7 @@ export function ModelPanel({
   }
 
   const elapsed_time = getModelPipelineElapsedTime(model_run, now)
+  const repair_time = getModelRepairElapsedTime(model_run, now)
   const stage_progress = getModelPipelineProgress(model_run)
   const progress = stage_progress.total > 0 ? (stage_progress.completed / stage_progress.total) * 100 : 0
   const is_running = !model_run.is_complete
@@ -410,11 +412,11 @@ export function ModelPanel({
           <div className="model-progress-copy">
             <span>
               <Clock3 size={14} />
-              {is_waiting ? "Waiting to start" : `${formatDuration(elapsed_time)} elapsed`}
+              {is_waiting ? "Waiting to start" : `${formatDuration(elapsed_time)} total`}
             </span>
             <span>
-              {stage_progress.completed}/{stage_progress.total || 8} stages · {model_run.effort_multiplier}×
-              repair budget
+              {stage_progress.completed}/{stage_progress.total || 8} stages ·{" "}
+              {formatDuration(repair_time.elapsed)} / {formatDuration(repair_time.budget)} repair
               {model_run.iteration > 0 && ` · repair ${model_run.iteration}`}
             </span>
           </div>

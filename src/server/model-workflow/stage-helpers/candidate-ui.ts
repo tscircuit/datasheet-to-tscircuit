@@ -151,6 +151,7 @@ export async function projectCandidateValidationUi(input: {
   evidence_dir: string
   revision: string
   projection: ReturnType<typeof projectModelUi>
+  development_model?: GeneratedModel
   signal: AbortSignal
 }): Promise<void> {
   input.signal.throwIfAborted()
@@ -244,6 +245,15 @@ export async function projectCandidateValidationUi(input: {
     : undefined
   input.model_run_store.projectCandidateValidation(input.model_run_id, {
     validation: input.projection.validation,
+    ...(input.development_model
+      ? {
+          development_model: {
+            model_source: input.development_model.source,
+            model_card: input.development_model.card,
+            manifest: input.development_model.manifest,
+          },
+        }
+      : {}),
     preview_options: input.projection.preview_options,
     previews: {
       circuit_preview: first_preview?.circuit_preview,

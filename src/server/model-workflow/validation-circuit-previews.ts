@@ -1,18 +1,18 @@
-import type { AnyCircuitElement } from "circuit-json"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { AnyCircuitElement } from "circuit-json"
 import { isCircuitJson } from "../component-circuit-json"
 import { createStageWorkspace } from "../infrastructure/artifacts"
 import type { ProcessRunner } from "../infrastructure/process"
-import { buildTscircuitSource } from "../infrastructure/tscircuit"
 import type { CircuitBuildResult } from "../infrastructure/tscircuit"
+import { buildTscircuitSource } from "../infrastructure/tscircuit"
 import {
   assertValidationCircuitEmbedsModel,
+  type GeneratedModel,
   getAnalogProjectionIssue,
   renderValidationCaseTsx,
-  type GeneratedModel,
 } from "../modeling"
-import { validateViewerSimulation, type ViewerSimulationValidation } from "../modeling/viewer-simulation"
+import { type ViewerSimulationValidation, validateViewerSimulation } from "../modeling/viewer-simulation"
 import type { ValidationPlan } from "../spice-validation"
 
 const MAX_CONCURRENT_PREVIEW_BUILDS = 3
@@ -173,6 +173,7 @@ async function compareOneTscircuitSimulation(input: {
   circuit_json?: AnyCircuitElement[]
   circuit_build_error?: string
   simulation_error?: string
+  fixture_policy?: "exact" | "repairable"
   append: (stream: "system" | "stdout" | "stderr", message: string) => void | Promise<void>
 }): Promise<{
   case_id: string
@@ -225,6 +226,7 @@ async function compareOneTscircuitSimulation(input: {
   const viewer_validation = validateViewerSimulation({
     validation_case: input.validation_case,
     circuit_json: input.circuit_json,
+    fixture_policy: input.fixture_policy,
   })
   if (!viewer_validation.passed) {
     const validation_error = viewer_validation.errors
@@ -287,6 +289,7 @@ export async function compareValidationCircuitSimulations(input: {
   plan: ValidationPlan
   generated: GeneratedModel
   simulations: TscircuitSimulationBuild
+  fixture_policy?: "exact" | "repairable"
   append: (stream: "system" | "stdout" | "stderr", message: string) => void | Promise<void>
 }): Promise<ValidationCircuitPreviewBuild> {
   const results = await Promise.all(
@@ -297,6 +300,7 @@ export async function compareValidationCircuitSimulations(input: {
         circuit_json: input.simulations.circuit_json_by_case[validation_case.id],
         circuit_build_error: input.simulations.circuit_build_errors_by_case[validation_case.id],
         simulation_error: input.simulations.simulation_errors_by_case[validation_case.id],
+        fixture_policy: input.fixture_policy,
         append: input.append,
       }),
     ),

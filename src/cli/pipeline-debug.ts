@@ -2,18 +2,18 @@ import { lstat, mkdir, realpath } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve } from "node:path"
 import type { PublicPipelineSnapshot } from "@/shared/job-types"
 import type { LocalRunMode } from "@/shared/local-run"
-import { JobStore } from "../server/job-store"
-import { restorePersistedJobs } from "../server/job-restorer"
 import { atomicWriteJsonSync } from "../server/infrastructure/persistence/atomic-write"
+import { restorePersistedJobs } from "../server/job-restorer"
+import { JobStore } from "../server/job-store"
 import { listLocalRuns } from "../server/local-runs"
 import { ModelRunStore } from "../server/model-run-store"
 import { loadPipelineTaskInputBundle } from "../server/pipeline"
+import { clonePipelineJob, createPipelineJobRun, validateLocalInput } from "../server/pipeline-local-run"
 import {
   PIPELINE_REGISTRY,
   PIPELINE_TASK_CATALOG,
   type RegisteredPipelineId,
 } from "../server/pipeline-registry"
-import { clonePipelineJob, createPipelineJobRun, validateLocalInput } from "../server/pipeline-local-run"
 
 const HELP = `datasheet pipeline debugger
 
@@ -21,8 +21,8 @@ Commands:
   debug catalog
   debug job list [--root <repo>]
   debug local list [--root <repo>]
-  debug local run <job-id> --pipeline <id> [--task <id> | --from <id>]
-  debug local run --job <source-job-id> --pipeline <id> [--task <id> | --from <id>]
+  debug local run <job-id> --pipeline <id> [--task <id> | --from <id>] [--repair-minutes <n>]
+  debug local run --job <source-job-id> --pipeline <id> [--task <id> | --from <id>] [--repair-minutes <n>]
   debug task inspect --input <input.json>
   debug task run --input <input.json>
   debug pipeline run --input <input.json>
@@ -144,6 +144,14 @@ async function runLocalJob({ args, rootDir }: { args: readonly string[]; rootDir
   const pipelineId = requiredOption({ args, name: "--pipeline" })
   if (!(pipelineId in PIPELINE_REGISTRY)) throw new Error(`Unknown pipeline ${pipelineId}`)
   const registeredPipelineId = pipelineId as RegisteredPipelineId
+  const repairMinutesValue = option({ args, name: "--repair-minutes" })
+  const repairMinutes = repairMinutesValue === undefined ? undefined : Number(repairMinutesValue)
+  if (repairMinutes !== undefined && (!Number.isFinite(repairMinutes) || repairMinutes <= 0)) {
+    throw new Error("--repair-minutes must be a positive number")
+  }
+  if (repairMinutes !== undefined && registeredPipelineId !== "spice_generation") {
+    throw new Error("--repair-minutes is available only for the spice_generation pipeline")
+  }
   const taskOption = option({ args, name: "--task" })
   const fromOption = option({ args, name: "--from" })
   if (taskOption && fromOption) throw new Error("Use either --task or --from, not both")
@@ -190,6 +198,18 @@ async function runLocalJob({ args, rootDir }: { args: readonly string[]; rootDir
     executionTargetJobId = clone.jobId
     bundle = clone.bundle
     executionKind = "clone"
+  }
+  if (repairMinutes !== undefined) {
+    bundle = {
+      ...bundle,
+      envelope: {
+        ...bundle.envelope,
+        execution_context: {
+          ...bundle.envelope.execution_context,
+          repair_budget_ms: Math.round(repairMinutes * 60_000),
+        },
+      },
+    }
   }
   return (
     await createPipelineJobRun({
@@ -296,7 +316,7 @@ export async function runDebugCli(args = Bun.argv.slice(2)): Promise<unknown> {
     assertArguments({
       args,
       positional_count: hasTarget ? 3 : 2,
-      allowed_options: ["--job", "--pipeline", "--task", "--from", "--root"],
+      allowed_options: ["--job", "--pipeline", "--task", "--from", "--repair-minutes", "--root"],
     })
     return runLocalJob({ args, rootDir })
   }

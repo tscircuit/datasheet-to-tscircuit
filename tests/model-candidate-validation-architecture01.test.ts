@@ -47,13 +47,13 @@ test("simulation execution, comparison, and repair retain separate authoritative
   const repair_calls = await stageCalls("repair-model.ts")
   expect(repair_calls.filter((name) => name === "validateCandidate")).toHaveLength(1)
   expect(repair_calls).toContain("createModelRepairFeedback")
+  expect(repair_calls).toContain("projectCandidateValidationUi")
   for (const implementation_detail of [
     "runSpiceValidation",
     "checkCandidateStimulusCausality",
     "attachStimulusCausalityCheck",
     "buildValidationCircuitPreviews",
     "persistCandidateValidationUi",
-    "projectCandidateValidationUi",
     "classifyValidationInfrastructureFailure",
   ]) {
     expect(repair_calls).not.toContain(implementation_detail)

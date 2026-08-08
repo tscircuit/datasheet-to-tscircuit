@@ -6,14 +6,14 @@ import { TsciAgentClient } from "../infrastructure/agent"
 import { BunProcessRunner } from "../infrastructure/process"
 import { ModelStrategyRegistry } from "../modeling"
 import { projectPublicPipelineSnapshot, runPipeline } from "../pipeline"
-import { executeLocalNgspice } from "../spice-validation"
 import { MODEL_PIPELINE } from "./model-pipeline"
+import { appendModelLog, updateModelProgress } from "./stage-helpers"
 import {
   waitForComponentBeforePublication,
   waitForEvidenceBeforeModelPipeline,
 } from "./stages/wait-for-component"
-import { appendModelLog, updateModelProgress } from "./stage-helpers"
 import type { ModelRunnerContext } from "./types"
+import { REPAIR_BUDGET_MS_PER_EFFORT } from "./types"
 
 function failedStageMessage(result: PublicPipelineSnapshot): string {
   for (const stage of Object.values(result.stage_results)) {
@@ -114,7 +114,7 @@ async function runClaimedModel(input: { model_run_id: string }, context: ModelRu
       job_dir,
       model_dir,
       use_openai: model_run.use_openai ?? context.use_openai ?? false,
-      max_repair_attempts: Math.max(1, Math.min(8, model_run.effort_multiplier)),
+      repair_budget_ms: model_run.effort_multiplier * REPAIR_BUDGET_MS_PER_EFFORT,
       invocation_id,
     },
     services: {
@@ -124,8 +124,6 @@ async function runClaimedModel(input: { model_run_id: string }, context: ModelRu
       process_runner,
       strategy_registry: context.strategy_registry ?? new ModelStrategyRegistry(),
       tsci_bin: context.tsci_bin,
-      ngspice_bin: context.ngspice_bin ?? (process.env.NGSPICE_BIN?.trim() || "ngspice"),
-      ngspice_executor: context.ngspice_executor ?? executeLocalNgspice,
     },
     task_input_root: job_dir,
     signal,

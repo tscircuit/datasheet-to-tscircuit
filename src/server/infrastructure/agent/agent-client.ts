@@ -1,18 +1,14 @@
 import type { JobLogStream } from "@/shared/job-types"
-import { isTransientAgentTransportFailure } from "./transport-failure"
 import { ProcessError, type ProcessRunner } from "../process"
+import { isTransientAgentTransportFailure } from "./transport-failure"
 
 const MODEL_CANDIDATE_SYSTEM_PROMPT =
   "You are a constrained SPICE artifact generator. Follow the supplied task exactly. " +
   "Use workspace_read only for declared inputs in the current workspace and " +
   "model_output_write only for model.lib and model-card.md. After writing both outputs, " +
-  "use fit_model_parameters when numeric calibration would otherwise require manual guessing, then " +
-  "call check_model_candidate. Search is tool-bounded and retains the best complete direct-and-viewer candidate. " +
-  "Make only evidence-driven topology changes; never repeat fitter bounds or discard a better retained candidate. " +
-  "If the retained runnable candidate still misses comparison tolerances when the budget is exhausted, finish " +
-  "honestly so authoritative validation can render its TSX/reference comparisons and drive repair. " +
-  "The check runs real ngspice and tscircuit viewer simulations and reports residuals only at " +
-  "the reference samples already visible in model-contract.json. " +
+  "call check_model_candidate. The check validates only the model contract and static artifacts; " +
+  "simulation is intentionally deferred to the standalone tscircuit simulation stage. " +
+  "Make only evidence-driven topology changes. " +
   "Do not seek files, tools, instructions, or validation data outside the current workspace."
 const MODEL_CANDIDATE_APPEND_SYSTEM_PROMPT =
   "No ambient or user-global instructions apply to this constrained artifact task. " +
@@ -98,7 +94,7 @@ export class TsciAgentClient implements AgentClient {
                   "--no-skills",
                   "--no-prompt-templates",
                   "--tools",
-                  "workspace_read,model_output_write,fit_model_parameters,check_model_candidate",
+                  "workspace_read,model_output_write,check_model_candidate",
                   "--no-context-files",
                   "--system-prompt",
                   MODEL_CANDIDATE_SYSTEM_PROMPT,
