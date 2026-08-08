@@ -133,41 +133,45 @@ export async function clonePipelineJob(input: {
   const jobId = crypto.randomUUID()
   const stagingDir = join(input.context.jobsRoot, `.creating-${jobId}`)
   const jobDir = join(input.context.jobsRoot, jobId)
-  let sourceJob = liveSourceJob
-  let sourceModel = input.context.modelRunStore.getModelRunForJob(input.sourceJobId)
+  let sourceJob: Job | undefined
+  let sourceModel: ModelRun | undefined
   try {
     await mkdir(stagingDir)
     await materializePipelineTaskInputFiles({ bundle: input.bundle, destination_root: stagingDir })
-    if (!sourceJob) {
-      const retainedJobStore = new JobStore({
-        checkpoint_writer: () => undefined,
-        log_writer: async () => undefined,
-      })
-      const retainedModelRunStore = new ModelRunStore({
-        checkpoint_writer: () => undefined,
-        log_writer: async () => undefined,
-      })
-      sourceJob = await restoreJobDirectory({
-        job_id: input.sourceJobId,
-        job_dir: stagingDir,
-        job_store: retainedJobStore,
-      })
-      sourceModel = await restoreModelDirectory({
-        job_id: input.sourceJobId,
-        model_dir: join(stagingDir, "spice"),
-        model_run_store: retainedModelRunStore,
-      })
-      if (!sourceJob) {
-        throw new Error(`Retained input for job ${input.sourceJobId} has no restorable job checkpoint`)
-      }
-    }
     // Immutable accepted bundles cannot be copied across job identities. They
-    // are outputs, never inputs to an earlier debugging task.
+    // are outputs, never inputs to an earlier debugging task. Remove them
+    // before restoring the retained projection so a stale or identity-bound
+    // publication cannot hide the retained development candidate.
     await Promise.all([
       rm(join(stagingDir, "published-model.json"), { force: true }),
       rm(join(stagingDir, "published-models"), { recursive: true, force: true }),
       rm(join(stagingDir, "spice", "accepted-revisions"), { recursive: true, force: true }),
     ])
+    const retainedJobStore = new JobStore({
+      checkpoint_writer: () => undefined,
+      log_writer: async () => undefined,
+    })
+    const retainedModelRunStore = new ModelRunStore({
+      checkpoint_writer: () => undefined,
+      log_writer: async () => undefined,
+    })
+    // A clone represents the retained pre-task boundary. The live source job
+    // may have advanced through later in-place executions, so copying its
+    // current in-memory projection would cross-wire newer model metadata with
+    // the retained preview files materialized above.
+    sourceJob = await restoreJobDirectory({
+      job_id: input.sourceJobId,
+      job_dir: stagingDir,
+      job_store: retainedJobStore,
+    })
+    sourceModel = await restoreModelDirectory({
+      job_id: input.sourceJobId,
+      model_dir: join(stagingDir, "spice"),
+      model_run_store: retainedModelRunStore,
+    })
+    if (!sourceJob) {
+      throw new Error(`Retained input for job ${input.sourceJobId} has no restorable job checkpoint`)
+    }
     await rename(stagingDir, jobDir)
   } catch (error) {
     await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined)

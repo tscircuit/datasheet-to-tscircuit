@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentClient } from "@/server/infrastructure/agent"
-import type { ProcessRunner } from "@/server/infrastructure/process"
+import { ProcessError, type ProcessRunner } from "@/server/infrastructure/process"
 import { JobStore } from "@/server/job-store"
 import { ModelRunStore } from "@/server/model-run-store"
+import { persistCandidateValidationUi } from "@/server/model-workflow/stage-helpers/candidate-ui"
 import { repairModelStage } from "@/server/model-workflow/stages/repair-model"
 import { runSimulationsStage } from "@/server/model-workflow/stages/validate-model"
 import {
@@ -399,10 +400,15 @@ test("Repair completes with the best candidate when its quality budget expires",
       Bun.write(model_card_path, generated.card),
       Bun.write(manifest_path, `${JSON.stringify(generated.manifest)}\n`),
       Bun.write(result_path, `${JSON.stringify(result)}\n`),
-      Bun.write(join(validation_dir, "validation-plan.json"), `${JSON.stringify(plan)}\n`),
-      Bun.write(join(validation_dir, "candidate-diagnostics.json"), "{}\n"),
-      Bun.write(join(validation_dir, "model-ui.json"), "{}\n"),
     ])
+    await persistCandidateValidationUi({
+      plan,
+      result,
+      generated,
+      contract,
+      immutable_artifact_dir: validation_dir,
+      preview_generation: `repair-quality-${generated.manifest.revision}`,
+    })
 
     const model_run_store = new ModelRunStore()
     model_run_store.createModelRun({
@@ -410,6 +416,16 @@ test("Repair completes with the best candidate when its quality budget expires",
       job_id: "repair_quality_job",
       model_dir,
       effort_multiplier: 1,
+    })
+    const stale_source = generated.source.replace("1k", "2k")
+    model_run_store.projectDevelopmentModel("repair_quality_budget", {
+      model_source: stale_source,
+      model_card: "Stale development candidate\n",
+      manifest: createModelManifest({
+        model_interface,
+        model_source: stale_source,
+        simulator: "ngspice",
+      }),
     })
     let agent_calls = 0
     const outcome = await repairModelStage.execute({
@@ -432,8 +448,15 @@ test("Repair completes with the best candidate when its quality budget expires",
         agent_client: {
           async run(input) {
             agent_calls += 1
-            await new Promise<never>((_resolve, reject) => {
-              const rejectForAbort = () => reject(input.signal.reason)
+            return new Promise<never>((_resolve, reject) => {
+              const rejectForAbort = () =>
+                reject(
+                  new ProcessError({
+                    code: "process_cancelled",
+                    command_label: "repair fixture",
+                    message: "repair fixture was cancelled",
+                  }),
+                )
               if (input.signal.aborted) rejectForAbort()
               else input.signal.addEventListener("abort", rejectForAbort, { once: true })
             })
@@ -476,7 +499,16 @@ test("Repair completes with the best candidate when its quality budget expires",
       },
       diagnostics: [{ code: "model_quality_target_not_met", severity: "warning" }],
     })
-    expect(model_run_store.getModelRun("repair_quality_budget")?.repair_started_at).toBeUndefined()
+    expect(model_run_store.getModelRun("repair_quality_budget")).toMatchObject({
+      repair_started_at: undefined,
+      development_model: { model_source: generated.source },
+      validation: { model_revision: generated.manifest.revision },
+      preview_options: [{ benchmark_id: "step-response" }],
+    })
+    expect(JSON.parse(await readFile(join(model_dir, "current-preview.json"), "utf8"))).toMatchObject({
+      revision: generated.manifest.revision,
+      preview_generation: `repair-quality-${generated.manifest.revision}`,
+    })
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -480,6 +480,31 @@ test("a SPICE clone receives new job/model identities and no cross-wired accepte
         dependency_outputs: {},
       },
     })
+    const retainedBundle = await loadPipelineTaskInputBundle(inputPath)
+
+    const laterModelSource = ".subckt fixture IN OUT\nR1 IN OUT 2k\n.ends fixture\n"
+    const laterRevision = createHash("sha256")
+      .update(laterModelSource.trim())
+      .digest("hex")
+      .slice(0, 16)
+    modelRunStore.projectDevelopmentModel("source-model", {
+      model_source: laterModelSource,
+      model_card: "Later in-place development fixture",
+      manifest: {
+        version: 1,
+        part_number: "fixture",
+        dialect: "ngspice",
+        entry_name: "fixture",
+        model_file: "model.lib",
+        revision: laterRevision,
+        simulator: "ngspice",
+        generated_at: "2026-08-08T00:01:00.000Z",
+        pins: [
+          { component_pin: "IN", spice_node: "IN" },
+          { component_pin: "OUT", spice_node: "OUT" },
+        ],
+      },
+    })
 
     const clone = await clonePipelineJob({
       context: {
@@ -490,7 +515,7 @@ test("a SPICE clone receives new job/model identities and no cross-wired accepte
         modelRunStore,
       },
       sourceJobId,
-      bundle: await loadPipelineTaskInputBundle(inputPath),
+      bundle: retainedBundle,
     })
     expect(clone.jobId).not.toBe(sourceJobId)
     expect(clone.bundle.envelope.execution_context).toMatchObject({
@@ -500,6 +525,7 @@ test("a SPICE clone receives new job/model identities and no cross-wired accepte
     })
     expect(clone.bundle.envelope.execution_context.model_run_id).not.toBe("source-model")
     const clonedModel = modelRunStore.getModelRunForJob(clone.jobId)
+    expect(modelRunStore.getModelRun("source-model")?.development_model?.model_source).toBe(laterModelSource)
     expect(clonedModel?.development_model?.model_source).toBe(modelSource)
     expect(clonedModel?.model_source).toBeUndefined()
     expect(await pathExists(join(jobsRoot, clone.jobId, "published-model.json"))).toBe(false)

@@ -288,6 +288,7 @@ export async function restoreCandidateValidationUi(input: {
   immutable_artifact_dir: string
   evidence_dir: string
   revision: string
+  development_model?: GeneratedModel
   signal: AbortSignal
 }): Promise<void> {
   const projection = (await readJson(join(input.immutable_artifact_dir, "model-ui.json"))) as ReturnType<

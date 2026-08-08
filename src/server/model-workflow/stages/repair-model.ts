@@ -1,6 +1,8 @@
+import { readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { AgentArtifactAttempt } from "../../infrastructure/agent"
-import { parseFreshModelContract } from "../../modeling"
+import { ProcessError } from "../../infrastructure/process"
+import { type GeneratedModel, parseFreshModelContract } from "../../modeling"
 import { PipelineError } from "../../pipeline"
 import type { ValidationPlan, ValidationRunResult } from "../../spice-validation"
 import {
@@ -17,6 +19,7 @@ import {
   modelArtifact,
   projectCandidateValidationUi,
   readJson,
+  restoreCandidateValidationUi,
   updateModelProgress,
 } from "../stage-helpers"
 import { REPAIR_BUDGET_MS_PER_EFFORT } from "../types"
@@ -31,6 +34,7 @@ function budgetExpired(error: unknown, parent: AbortSignal, attempt: AbortSignal
   if (parent.aborted || !attempt.aborted) return false
   return (
     error === attempt.reason ||
+    (error instanceof ProcessError && error.code === "process_cancelled") ||
     (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError"))
   )
 }
@@ -40,6 +44,39 @@ export const repairModelStage = defineModelStage({
   depends_on: ["compare_simulation_outputs"],
   async execute({ context, services, dependency_outputs, signal, debug_dir }) {
     const comparison = dependency_outputs.compare_simulation_outputs
+    const [baseline_source, baseline_card, baseline_manifest] = await Promise.all([
+      readFile(comparison.model_path, "utf8"),
+      readFile(comparison.model_card_path, "utf8"),
+      readJson(comparison.manifest_path),
+    ])
+    const baseline: GeneratedModel = {
+      source: baseline_source,
+      card: baseline_card,
+      manifest: baseline_manifest as GeneratedModel["manifest"],
+    }
+    if (baseline.manifest.revision !== comparison.revision) {
+      throw new PipelineError({
+        code: "model_repair_baseline_invalid",
+        message: "The retained comparison model revision does not match its manifest",
+        stage_id: "repair_spice_model",
+        operation: "restore_comparison_baseline",
+        artifact_refs: [{ path: comparison.manifest_path }, { path: comparison.model_path }],
+      })
+    }
+    // A task rerun starts a new invocation while its input still points at the
+    // previous completed comparison. Re-project that complete bundle before
+    // diagnosis so stale in-memory metadata can never hide its graphs, TSX,
+    // simulation, or statistics. References are copied unchanged.
+    await restoreCandidateValidationUi({
+      model_run_store: services.model_run_store,
+      model_run_id: context.model_run_id,
+      model_dir: context.model_dir,
+      immutable_artifact_dir: dirname(comparison.result_path),
+      evidence_dir: comparison.evidence_dir,
+      revision: comparison.revision,
+      development_model: baseline,
+      signal,
+    })
     if (comparison.passed) {
       return {
         status: "completed",
