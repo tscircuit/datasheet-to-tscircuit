@@ -42,9 +42,11 @@ test("simulation execution, comparison, and repair retain separate authoritative
   expect(comparison_calls).not.toContain("runValidationCircuitSimulations")
   expect(comparison_calls).not.toContain("runSpiceValidation")
   expect(comparison_calls).not.toContain("validateCandidate")
+  expect(comparison_calls).not.toContain("createModelRepairFeedback")
 
   const repair_calls = await stageCalls("repair-model.ts")
   expect(repair_calls.filter((name) => name === "validateCandidate")).toHaveLength(1)
+  expect(repair_calls).toContain("createModelRepairFeedback")
   for (const implementation_detail of [
     "runSpiceValidation",
     "checkCandidateStimulusCausality",

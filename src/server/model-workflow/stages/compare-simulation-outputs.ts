@@ -16,13 +16,7 @@ import {
   createStimulusCausalityPlan,
   evaluateStimulusCausality,
 } from "../candidate-stimulus-causality"
-import {
-  appendModelLog,
-  createModelRepairFeedback,
-  modelArtifact,
-  readJson,
-  updateModelProgress,
-} from "../stage-helpers"
+import { appendModelLog, modelArtifact, readJson, updateModelProgress } from "../stage-helpers"
 import { readTscircuitSimulationArtifacts } from "../tscircuit-simulation-artifacts"
 import {
   compareValidationCircuitSimulations,
@@ -242,16 +236,27 @@ export const compareSimulationOutputsStage = defineModelStage({
       })
     }
 
-    const failing_case_ids = cases.filter(({ status }) => status !== "passed").map(({ case_id }) => case_id)
     const passed = result.passed && viewer_failures.length === 0
-    const repair_feedback = passed
-      ? undefined
-      : createModelRepairFeedback(
-          result,
-          preview_build.viewer_validation_by_case,
-          stimulus_causality,
-          preview_build.viewer_model_errors_by_case,
-        )
+    const graph_statistics = projection.validation.benchmarks.map((benchmark) => ({
+      graph_id: benchmark.benchmark_id,
+      passed: benchmark.passed,
+      normalized_rmse: benchmark.normalized_rmse,
+      normalized_max_error: benchmark.normalized_max_error,
+      series: (benchmark.series ?? []).map((series) => ({
+        series_id: series.series_id,
+        passed: series.passed,
+        normalized_rmse: series.normalized_rmse,
+        normalized_max_error: series.normalized_max_error,
+      })),
+    }))
+    const failing_case_ids = graph_statistics
+      .filter(({ passed: graph_passed }) => !graph_passed)
+      .map(({ graph_id }) => graph_id)
+    const series_count = graph_statistics.reduce((count, graph) => count + graph.series.length, 0)
+    const passing_series = graph_statistics.reduce(
+      (count, graph) => count + graph.series.filter(({ passed: series_passed }) => series_passed).length,
+      0,
+    )
     const comparison_path = join(validation_artifact_dir, "simulation-comparison.json")
     await writeFile(
       comparison_path,
@@ -263,6 +268,15 @@ export const compareSimulationOutputsStage = defineModelStage({
           case_count: cases.length,
           passing_case_count: cases.length - failing_case_ids.length,
           failing_case_ids,
+          overall_statistics: {
+            score: projection.validation.score,
+            worst_normalized_error: projection.validation.worst_normalized_error,
+            curve_score: projection.validation.curve_score,
+            curve_worst_normalized_error: projection.validation.curve_worst_normalized_error,
+            series_count,
+            passing_series,
+          },
+          graphs: graph_statistics,
           reference_result_path: simulations.result_path,
         },
         null,
@@ -273,10 +287,10 @@ export const compareSimulationOutputsStage = defineModelStage({
     updateModelProgress({
       store: services.model_run_store,
       model_run_id: context.model_run_id,
-      phase: passed ? "publishing" : "repairing",
+      phase: "scoring",
       message: passed
-        ? "Simulation outputs match the datasheet comparison graphs"
-        : "Simulation comparison found differences to repair",
+        ? "Simulation comparison complete: every graph matches"
+        : "Simulation comparison complete: one or more graphs differ",
     })
     return {
       status: "completed",
@@ -291,7 +305,14 @@ export const compareSimulationOutputsStage = defineModelStage({
         passed,
         case_count: cases.length,
         failing_case_ids,
-        ...(repair_feedback ? { repair_feedback } : {}),
+        ...(stimulus_causality.required && !stimulus_causality.passed
+          ? {
+              stimulus_causality_failure: {
+                affected_case_count: stimulus_causality.affected_case_count,
+                affected_observation_count: stimulus_causality.affected_observation_count,
+              },
+            }
+          : {}),
         revision: simulations.revision,
       },
       artifacts: [
@@ -311,6 +332,8 @@ export const compareSimulationOutputsStage = defineModelStage({
       metrics: {
         comparison_cases: cases.length,
         passing_cases: cases.length - failing_case_ids.length,
+        comparison_series: series_count,
+        passing_series,
       },
     }
   },

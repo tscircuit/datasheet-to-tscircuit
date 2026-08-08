@@ -338,6 +338,26 @@ test("new validation artifacts project deterministically into the existing model
   expect(current_reference?.matches_reference).toBe(false)
 })
 
+test("per-graph validation messages do not repeat another graph's aggregate errors", () => {
+  const bounded_error = result.cases[1]?.series[0]?.errors[0]
+  if (!bounded_error) throw new Error("Expected the bounds fixture error")
+  const summary = projectModelValidationSummary(plan, {
+    ...result,
+    errors: [
+      bounded_error,
+      {
+        kind: "comparison",
+        code: "bound_stimulus_insensitive",
+        message: "The simulated response does not depend on its stimulus",
+      },
+    ],
+  })
+
+  expect(summary.benchmarks[0]?.error_message).toContain("does not depend on its stimulus")
+  expect(summary.benchmarks[0]?.error_message).not.toContain("documented limit")
+  expect(summary.benchmarks[1]?.series?.[0]?.error_message).toContain("documented limit")
+})
+
 test("a declared curve with no finite result is reported as attempted, not validated", () => {
   const failed_result = structuredClone(result)
   const transfer = failed_result.cases[0]!
@@ -1210,6 +1230,26 @@ test("accepted-shaped previews compact two 20k-sample graphs below the productio
   expect(bytes.byteLength).toBeLessThan(MAX_STORED_MODEL_PREVIEW_BYTES)
   expect(parseStoredModelPreviewBytes(bytes)).toEqual(preview)
   expect(parseStoredModelPreviewBytes(bytes, { fresh_accepted: true })).toEqual(preview)
+
+  const stimulus_graph_preview = structuredClone(preview)
+  const stimulus_graph_series = stimulus_graph_preview.reference_preview?.series
+  if (!stimulus_graph_series?.[1]) throw new Error("two-graph preview fixture is missing its second series")
+  stimulus_graph_series[1].role = "stimulus"
+  expect(
+    parseStoredModelPreviewBytes(
+      new TextEncoder().encode(serializeStoredModelPreview(stimulus_graph_preview)),
+    ),
+  ).toEqual(stimulus_graph_preview)
+
+  const missing_graph_series = structuredClone(stimulus_graph_preview)
+  const incomplete_series = missing_graph_series.reference_preview?.series
+  if (!incomplete_series) throw new Error("two-graph preview fixture is missing its series")
+  incomplete_series.pop()
+  expect(() =>
+    parseStoredModelPreviewBytes(
+      new TextEncoder().encode(serializeStoredModelPreview(missing_graph_series)),
+    ),
+  ).toThrow(/2 transient graphs for 1 comparison series/)
 
   const failed_repair_non_time = structuredClone(preview)
   failed_repair_non_time.circuit_preview!.analog_simulation_status = "failed"

@@ -832,6 +832,37 @@ testWithProductionSimulation(
         join(candidate_dir, "simulation", "causality-control", "cases", "transient_gain.circuit.json"),
       ).exists(),
     ).toBe(true)
+    const comparison = JSON.parse(
+      await readFile(join(candidate_dir, "validation", "simulation-comparison.json"), "utf8"),
+    )
+    expect(comparison).toMatchObject({
+      passed: true,
+      case_count: 1,
+      passing_case_count: 1,
+      overall_statistics: {
+        series_count: 1,
+        passing_series: 1,
+        curve_score: expect.any(Number),
+        curve_worst_normalized_error: expect.any(Number),
+      },
+      graphs: [
+        {
+          graph_id: "transient_gain",
+          passed: true,
+          normalized_rmse: expect.any(Number),
+          normalized_max_error: expect.any(Number),
+          series: [
+            {
+              series_id: "output_voltage",
+              passed: true,
+              normalized_rmse: expect.any(Number),
+              normalized_max_error: expect.any(Number),
+            },
+          ],
+        },
+      ],
+    })
+    expect(JSON.stringify(comparison)).not.toContain("repair_feedback")
 
     const canonical_plan = JSON.parse(
       await readFile(join(model_dir, "validation-plan.json"), "utf8"),

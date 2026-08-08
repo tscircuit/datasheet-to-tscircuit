@@ -125,7 +125,10 @@ export type ModelPipelineOutputs = {
     passed: boolean
     case_count: number
     failing_case_ids: string[]
-    repair_feedback?: ModelRepairFeedback
+    stimulus_causality_failure?: {
+      affected_case_count: number
+      affected_observation_count: number
+    }
     revision: string
   }
   repair_spice_model: {

@@ -423,7 +423,10 @@ export async function restoreModelDirectory(input: {
       ? checkpoint.effort_multiplier
       : 1
   const candidate_ui =
-    !invalid_completion && !recovered_publication && status !== "complete" && !checkpoint_identity_conflict
+    !invalid_completion &&
+    !recovered_publication &&
+    (status !== "complete" || partial_pipeline_completion) &&
+    !checkpoint_identity_conflict
       ? await readCurrentCandidateProjection({
           model_dir: input.model_dir,
           model_run_id: saved_model_run_id,
@@ -563,17 +566,15 @@ export async function restoreModelDirectory(input: {
                 | undefined),
     validation: invalid_completion
       ? undefined
-      : partial_pipeline_completion
-        ? undefined
-        : ((candidate_ui
-            ? candidate_ui.validation
-            : publication
-              ? status === "complete"
-                ? ui?.validation
-                : undefined
-              : isRecord(checkpoint?.validation)
-                ? checkpoint.validation
-                : ui?.validation) as ModelValidationSummary | undefined),
+      : ((candidate_ui
+          ? candidate_ui.validation
+          : publication
+            ? status === "complete"
+              ? ui?.validation
+              : undefined
+            : isRecord(checkpoint?.validation)
+              ? checkpoint.validation
+              : ui?.validation) as ModelValidationSummary | undefined),
     model_card: partial_pipeline_completion
       ? undefined
       : invalid_completion

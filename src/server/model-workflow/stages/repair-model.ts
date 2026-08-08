@@ -120,8 +120,17 @@ export const repairModelStage = defineModelStage({
     let result = (await readJson(
       dependency_outputs.compare_simulation_outputs.result_path,
     )) as ValidationRunResult
-    let repair_feedback =
-      dependency_outputs.compare_simulation_outputs.repair_feedback ?? createModelRepairFeedback(result)
+    let repair_feedback = createModelRepairFeedback(
+      result,
+      undefined,
+      comparison.stimulus_causality_failure
+        ? {
+            required: true,
+            passed: false,
+            ...comparison.stimulus_causality_failure,
+          }
+        : undefined,
+    )
     const non_repairable_errors = getNonRepairableValidationErrors(result)
     if (non_repairable_errors.length > 0) {
       throw new PipelineError({
