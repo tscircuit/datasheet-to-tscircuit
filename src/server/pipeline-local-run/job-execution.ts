@@ -8,15 +8,15 @@ import { restoreJobDirectory } from "../job-restorer/restore-job-directory"
 import { restoreModelDirectory } from "../job-restorer/restore-model-directory"
 import { JobStore } from "../job-store"
 import { ModelRunStore } from "../model-run-store"
-import { PIPELINE_REGISTRY, type RegisteredPipelineId } from "../pipeline-registry"
 import {
   loadPipelineTaskInputBundle,
   materializePipelineTaskInputFiles,
-  restorePipelineTaskInputFiles,
   type PipelineTaskInputBundle,
+  restorePipelineTaskInputFiles,
 } from "../pipeline"
-import { executePipeline, validateLocalInput, type PreparedPipelineLocalRun } from "./run"
-import { retainLocalInputBundle, rewriteWorkspacePaths, type LocalWorkspace } from "./workspace"
+import { PIPELINE_REGISTRY, type RegisteredPipelineId } from "../pipeline-registry"
+import { executePipeline, type PreparedPipelineLocalRun, validateLocalInput } from "./run"
+import { type LocalWorkspace, retainLocalInputBundle, rewriteWorkspacePaths } from "./workspace"
 
 export interface PipelineJobExecutionContext {
   rootDir: string
@@ -330,6 +330,10 @@ export async function createPipelineJobRun(input: {
         bundle: retainedBundle,
         destination_root: targetJobDir,
         excluded_roots: envelope.pipeline_id === "spice_generation" ? [] : ["spice"],
+        // A retained task boundary supplies the task's explicit dependency
+        // paths, but it must never roll back the selected job's accumulated
+        // SPICE candidates, reference graphs, simulations, or live preview.
+        preserved_roots: envelope.pipeline_id === "spice_generation" ? ["spice"] : [],
       })
     }
   } catch (error) {

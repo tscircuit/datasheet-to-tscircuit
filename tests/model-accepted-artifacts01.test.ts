@@ -273,6 +273,20 @@ test("a failed candidate bundle is atomically projected into the live run withou
       signal: new AbortController().signal,
     }),
   ).rejects.toThrow(/does not match its immutable artifact identity/)
+  const incomplete_projection = structuredClone(projection)
+  Reflect.deleteProperty(incomplete_projection.selected_previews, "output")
+  await expect(
+    projectCandidateValidationUi({
+      model_run_store: store,
+      model_run_id: "live_model",
+      model_dir,
+      immutable_artifact_dir,
+      evidence_dir,
+      revision: failed.manifest.revision,
+      projection: incomplete_projection,
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toThrow(/must retain one complete preview for every benchmark/)
   await projectCandidateValidationUi({
     model_run_store: store,
     model_run_id: "live_model",

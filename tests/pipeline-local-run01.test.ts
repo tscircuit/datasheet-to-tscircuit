@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { runDebugCli } from "@/cli/pipeline-debug"
 import { JobStore } from "@/server/job-store"
 import { ModelRunStore } from "@/server/model-run-store"
 import {
   loadPipelineTaskInput,
   loadPipelineTaskInputBundle,
+  restorePipelineTaskInputFiles,
   retainPipelineTaskInputFiles,
 } from "@/server/pipeline"
 import { clonePipelineJob } from "@/server/pipeline-local-run"
@@ -44,6 +45,71 @@ async function pathExists(path: string): Promise<boolean> {
     () => false,
   )
 }
+
+test("in-place input restoration preserves accumulated SPICE graphs and previews", async () => {
+  const temporaryRoot = await mkdtemp(join(tmpdir(), "pipeline-preserve-spice-"))
+  const jobDir = join(temporaryRoot, "job")
+  const debugDir = join(jobDir, "spice", "runs", "original", ".pipeline", "stages", "07-repair")
+  try {
+    await mkdir(join(jobDir, "spice", "current-previews", "old", "cases"), { recursive: true })
+    await writeFile(join(jobDir, "datasheet.pdf"), "original datasheet")
+    await writeFile(join(jobDir, "spice", "current-preview.json"), '{"revision":"old"}\n')
+    await writeFile(
+      join(jobDir, "spice", "current-previews", "old", "cases", "figure.circuit.tsx"),
+      "old circuit",
+    )
+    await mkdir(debugDir, { recursive: true })
+    const inputFiles = await retainPipelineTaskInputFiles({
+      root_dir: jobDir,
+      debug_dir: debugDir,
+      objects_dir: join(jobDir, "spice", "runs", "original", ".pipeline", "input-objects"),
+    })
+    const inputPath = join(debugDir, "input.json")
+    await writeFile(
+      inputPath,
+      `${JSON.stringify({
+        version: 2,
+        kind: "pipeline_task_input",
+        pipeline_id: "spice_generation",
+        task_id: "repair_spice_model",
+        run_id: "original",
+        execution_context: {
+          model_run_id: "model-run",
+          job_id: "job",
+          job_dir: jobDir,
+          model_dir: join(jobDir, "spice"),
+          use_openai: false,
+          repair_budget_ms: 60_000,
+          invocation_id: "original",
+        },
+        depends_on: ["compare_simulation_outputs"],
+        dependency_statuses: { compare_simulation_outputs: "completed" },
+        dependency_outputs: { compare_simulation_outputs: {} },
+        input_files: inputFiles,
+      })}\n`,
+    )
+    await writeFile(join(jobDir, "datasheet.pdf"), "mutated datasheet")
+    await writeFile(join(jobDir, "spice", "current-preview.json"), '{"revision":"new"}\n')
+    await mkdir(join(jobDir, "spice", "current-previews", "new", "cases"), { recursive: true })
+    const newGraph = join(jobDir, "spice", "current-previews", "new", "cases", "figure.circuit.json")
+    await writeFile(newGraph, "new simulation graph")
+
+    await restorePipelineTaskInputFiles({
+      bundle: await loadPipelineTaskInputBundle(inputPath),
+      destination_root: jobDir,
+      preserved_roots: ["spice"],
+    })
+
+    expect(await readFile(join(jobDir, "datasheet.pdf"), "utf8")).toBe("original datasheet")
+    expect(await readFile(join(jobDir, "spice", "current-preview.json"), "utf8")).toBe('{"revision":"new"}\n')
+    expect(await readFile(newGraph, "utf8")).toBe("new simulation graph")
+    expect(
+      await readFile(join(jobDir, "spice", "current-previews", "old", "cases", "figure.circuit.tsx"), "utf8"),
+    ).toBe("old circuit")
+  } finally {
+    await rm(temporaryRoot, { recursive: true, force: true })
+  }
+})
 
 test("the CLI catalog exposes every independently runnable task", async () => {
   const result = (await runDebugCli(["catalog"])) as {
@@ -147,7 +213,8 @@ test("input references and --job clone while a positional job runs in place", as
     )
     expect(localInput.execution_context.job_dir).toBe(summary.workspace_dir)
     expect(localInput.execution_context.invocation_id).not.toBe("original-invocation")
-    expect(localInput.execution_context.job_id).toBe(summary.target_job_id!)
+    if (!summary.target_job_id) throw new Error("Expected the Local run to select a target job")
+    expect(localInput.execution_context.job_id).toBe(summary.target_job_id)
 
     const sourceLocal = (await runDebugCli([
       "local",
