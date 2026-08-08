@@ -353,6 +353,12 @@ export async function restoreModelDirectory(input: {
     typeof checkpoint?.status === "string" && MODEL_STATUSES.has(checkpoint.status as ModelRunStatus)
   const ui = isRecord(model_ui) ? model_ui : undefined
   const raw_status = saved_status_is_valid ? (checkpoint.status as ModelRunStatus) : "failed"
+  const saved_pipeline = parsePublicPipelineSnapshot(checkpoint?.pipeline)
+  const partial_pipeline_completion = Boolean(
+    raw_status === "complete" &&
+      saved_pipeline?.pipeline_id === "spice_generation" &&
+      saved_pipeline.stage_results.publish?.status !== "completed",
+  )
   const interrupted = ACTIVE_MODEL_STATUSES.has(raw_status)
   const saved_invocation_id =
     typeof checkpoint?.current_invocation_id === "string" &&
@@ -380,7 +386,7 @@ export async function restoreModelDirectory(input: {
       !publication_matches_invocation,
   )
   const completion_integrity =
-    raw_status === "complete" || publication
+    (raw_status === "complete" && !partial_pipeline_completion) || publication
       ? validateModelCompletionIntegrity({
           model_source,
           manifest,
@@ -536,37 +542,47 @@ export async function restoreModelDirectory(input: {
     iteration: typeof checkpoint?.iteration === "number" ? checkpoint.iteration : 0,
     logs,
     development_model,
-    model_source: invalid_completion
+    model_source: partial_pipeline_completion
       ? undefined
-      : publication
-        ? model_source
-        : (model_source ??
-          (typeof checkpoint?.model_source === "string" ? checkpoint.model_source : undefined)),
-    manifest: invalid_completion
+      : invalid_completion
+        ? undefined
+        : publication
+          ? model_source
+          : (model_source ??
+            (typeof checkpoint?.model_source === "string" ? checkpoint.model_source : undefined)),
+    manifest: partial_pipeline_completion
       ? undefined
-      : publication && completion_integrity?.valid
-        ? completion_integrity.manifest
-        : completion_integrity?.valid
+      : invalid_completion
+        ? undefined
+        : publication && completion_integrity?.valid
           ? completion_integrity.manifest
-          : ((isRecord(checkpoint?.manifest) ? checkpoint.manifest : manifest) as ModelManifest | undefined),
+          : completion_integrity?.valid
+            ? completion_integrity.manifest
+            : ((isRecord(checkpoint?.manifest) ? checkpoint.manifest : manifest) as
+                | ModelManifest
+                | undefined),
     validation: invalid_completion
       ? undefined
-      : ((candidate_ui
-          ? candidate_ui.validation
-          : publication
-            ? status === "complete"
-              ? ui?.validation
-              : undefined
-            : isRecord(checkpoint?.validation)
-              ? checkpoint.validation
-              : ui?.validation) as ModelValidationSummary | undefined),
-    model_card: invalid_completion
+      : partial_pipeline_completion
+        ? undefined
+        : ((candidate_ui
+            ? candidate_ui.validation
+            : publication
+              ? status === "complete"
+                ? ui?.validation
+                : undefined
+              : isRecord(checkpoint?.validation)
+                ? checkpoint.validation
+                : ui?.validation) as ModelValidationSummary | undefined),
+    model_card: partial_pipeline_completion
       ? undefined
-      : publication
-        ? model_card
-        : typeof checkpoint?.model_card === "string"
-          ? checkpoint.model_card
-          : model_card,
+      : invalid_completion
+        ? undefined
+        : publication
+          ? model_card
+          : typeof checkpoint?.model_card === "string"
+            ? checkpoint.model_card
+            : model_card,
     progress,
     progress_history: Array.isArray(checkpoint?.progress_history)
       ? (checkpoint.progress_history as ModelRun["progress_history"])
@@ -609,7 +625,7 @@ export async function restoreModelDirectory(input: {
     found_references: Array.isArray(checkpoint?.found_references)
       ? (checkpoint.found_references as NonNullable<ModelRun["found_references"]>)
       : [],
-    pipeline: parsePublicPipelineSnapshot(checkpoint?.pipeline),
+    pipeline: saved_pipeline,
   }
   return input.model_run_store.restoreModelRun({ model_dir: input.model_dir, model_run, logs })
 }

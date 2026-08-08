@@ -2,11 +2,8 @@ import { Bug, CheckCircle2, Circle, CircleAlert, LoaderCircle, Play, RotateCcw, 
 import { useState } from "react"
 import type { Job, ModelRun, PublicPipelineSnapshot, PublicPipelineStage } from "@/shared/job-types"
 import type { LocalRunSummary } from "@/shared/local-run"
-import { projectLocalPipelineSnapshot } from "@/shared/local-run-pipeline"
 import { type DebugPipelineId, type DebugRunMode, PIPELINE_DEBUG_CATALOG } from "@/shared/pipeline-debug"
 import { runPipelineDebug } from "../api"
-
-export { projectLocalPipelineSnapshot } from "@/shared/local-run-pipeline"
 
 function stageLabel(stage_id: string): string {
   return stage_id
@@ -62,32 +59,20 @@ function StageStatus({ stage }: { stage?: PublicPipelineStage }) {
 export function PipelineDebugger({
   job,
   model_run,
-  local_run,
-  is_rerunning_local = false,
-  on_local_run_started,
-  on_rerun_local,
+  on_run_started,
 }: {
   job: Job
   model_run?: ModelRun
-  local_run?: LocalRunSummary
-  is_rerunning_local?: boolean
-  on_local_run_started?: (local_run: LocalRunSummary) => void
-  on_rerun_local?: (local_run_id: string) => void
+  on_run_started: (local_run: LocalRunSummary) => void
 }) {
   const [active_pipeline_id, setActivePipelineId] = useState<DebugPipelineId>()
   const [pending_action, setPendingAction] = useState<string>()
   const [error_message, setErrorMessage] = useState<string>()
   const active_pipeline = PIPELINE_DEBUG_CATALOG.find(({ pipeline_id }) => pipeline_id === active_pipeline_id)
-  const local_snapshot = local_run ? projectLocalPipelineSnapshot(local_run) : undefined
-  const viewing_local_pipeline = Boolean(local_run && active_pipeline_id === local_run.pipeline_id)
-  const snapshot = active_pipeline_id
-    ? viewing_local_pipeline
-      ? local_snapshot
-      : getSnapshot(active_pipeline_id, job, model_run)
-    : undefined
+  const snapshot = active_pipeline_id ? getSnapshot(active_pipeline_id, job, model_run) : undefined
 
   const start = async (mode: DebugRunMode, stage_id?: string) => {
-    if (!active_pipeline_id || local_run || !on_local_run_started) return
+    if (!active_pipeline_id) return
     const action = `${mode}:${stage_id ?? "all"}`
     setPendingAction(action)
     setErrorMessage(undefined)
@@ -98,7 +83,7 @@ export function PipelineDebugger({
         mode,
         stage_id,
       })
-      on_local_run_started(localRun)
+      on_run_started(localRun)
       setActivePipelineId(undefined)
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : String(error))
@@ -111,33 +96,15 @@ export function PipelineDebugger({
     <>
       <div className="pipeline-debug-buttons" aria-label="Pipeline debuggers">
         {PIPELINE_DEBUG_CATALOG.map((pipeline) => {
-          const is_local_pipeline = local_run?.pipeline_id === pipeline.pipeline_id
-          const pipeline_snapshot = is_local_pipeline
-            ? local_snapshot
-            : getSnapshot(pipeline.pipeline_id, job, model_run)
-          const disabled = local_run
-            ? false
-            : !job.is_complete ||
-              (pipeline.pipeline_id === "spice_generation" && !model_run) ||
-              pipeline_snapshot?.status === "running"
           return (
             <button
               type="button"
               key={pipeline.pipeline_id}
-              disabled={disabled}
               onClick={() => {
                 setErrorMessage(undefined)
                 setActivePipelineId(pipeline.pipeline_id)
               }}
-              title={
-                local_run
-                  ? is_local_pipeline
-                    ? `Inspect Local ${pipeline.title} pipeline`
-                    : pipeline_snapshot
-                      ? `Inspect ${pipeline.title} pipeline state`
-                      : `${pipeline.title} has not run`
-                  : `Debug ${pipeline.title} pipeline`
-              }
+              title={`Debug ${pipeline.title} pipeline`}
             >
               <Bug size={12} />
               {pipeline.title}
@@ -162,7 +129,7 @@ export function PipelineDebugger({
             <header>
               <div>
                 <span className="eyebrow">
-                  <Bug size={13} /> {viewing_local_pipeline ? "Local pipeline" : "Pipeline debugger"}
+                  <Bug size={13} /> Pipeline debugger
                 </span>
                 <h2 id="pipeline-debug-title">{active_pipeline.title}</h2>
                 <p>{active_pipeline.description}</p>
@@ -180,46 +147,26 @@ export function PipelineDebugger({
               <div>
                 <strong>{snapshot?.status ?? "Not run"}</strong>
                 <span>
-                  {viewing_local_pipeline && local_run && snapshot
-                    ? `${
-                        local_run.mode === "pipeline"
-                          ? "Whole pipeline"
-                          : local_run.mode === "task"
-                            ? `Only ${stageLabel(local_run.task_id ?? "task")}`
-                            : `From ${stageLabel(local_run.task_id ?? "task")}`
-                      } · ${Object.values(snapshot.stage_results).filter(({ status }) => status === "completed").length} of ${active_pipeline.stages.length} tasks completed`
-                    : snapshot
-                      ? `Latest invocation · ${snapshot.sequence} events`
-                      : "Run the pipeline once to retain inputs for individual step reruns."}
+                  {snapshot
+                    ? `Latest invocation · ${snapshot.sequence} events`
+                    : "Run the pipeline once to retain inputs for individual step reruns."}
                 </span>
               </div>
-              {viewing_local_pipeline && local_run ? (
-                <button
-                  className="primary-button"
-                  type="button"
-                  disabled={local_run.status === "running" || is_rerunning_local || !on_rerun_local}
-                  onClick={() => on_rerun_local?.(local_run.local_run_id)}
-                >
-                  {is_rerunning_local ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}
-                  Run again locally
-                </button>
-              ) : !local_run ? (
-                <button
-                  className="primary-button"
-                  type="button"
-                  disabled={Boolean(pending_action) || snapshot?.status === "running"}
-                  onClick={() => start("pipeline")}
-                >
-                  {pending_action === "pipeline:all" ? (
-                    <LoaderCircle className="spin" size={14} />
-                  ) : snapshot ? (
-                    <RotateCcw size={14} />
-                  ) : (
-                    <Play size={14} />
-                  )}
-                  Run whole pipeline locally
-                </button>
-              ) : null}
+              <button
+                className="primary-button"
+                type="button"
+                disabled={Boolean(pending_action) || snapshot?.status === "running"}
+                onClick={() => start("pipeline")}
+              >
+                {pending_action === "pipeline:all" ? (
+                  <LoaderCircle className="spin" size={14} />
+                ) : snapshot ? (
+                  <RotateCcw size={14} />
+                ) : (
+                  <Play size={14} />
+                )}
+                Run whole pipeline
+              </button>
             </div>
 
             {error_message && (
@@ -245,73 +192,36 @@ export function PipelineDebugger({
                       {stage?.duration_ms === undefined ? "—" : `${(stage.duration_ms / 1000).toFixed(1)}s`}
                     </span>
                     <div className="pipeline-stage-actions">
-                      {viewing_local_pipeline && local_run ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={
-                              local_run.mode !== "task" ||
-                              local_run.task_id !== stage_id ||
-                              local_run.status === "running" ||
-                              is_rerunning_local ||
-                              !on_rerun_local
-                            }
-                            title="Rerun this Local task from the same captured input"
-                            onClick={() => on_rerun_local?.(local_run.local_run_id)}
-                          >
-                            <Play size={12} />
-                            Run step locally
-                          </button>
-                          <button
-                            type="button"
-                            disabled={
-                              local_run.mode !== "from_task" ||
-                              local_run.task_id !== stage_id ||
-                              local_run.status === "running" ||
-                              is_rerunning_local ||
-                              !on_rerun_local
-                            }
-                            title="Rerun this Local sequence from the same captured input"
-                            onClick={() => on_rerun_local?.(local_run.local_run_id)}
-                          >
-                            <RotateCcw size={12} />
-                            Run locally from here
-                          </button>
-                        </>
-                      ) : !local_run ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busy || !has_retained_input}
-                            title={
-                              has_retained_input
-                                ? `Run only ${stageLabel(stage_id)}`
-                                : "Run the full pipeline once to capture this step input"
-                            }
-                            onClick={() => start("stage", stage_id)}
-                          >
-                            {pending_action === `stage:${stage_id}` ? (
-                              <LoaderCircle className="spin" size={12} />
-                            ) : (
-                              <Play size={12} />
-                            )}
-                            Run step locally
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy || !has_retained_input}
-                            title={`Rerun ${stageLabel(stage_id)} and every following step`}
-                            onClick={() => start("from_stage", stage_id)}
-                          >
-                            {pending_action === `from_stage:${stage_id}` ? (
-                              <LoaderCircle className="spin" size={12} />
-                            ) : (
-                              <RotateCcw size={12} />
-                            )}
-                            Run locally from here
-                          </button>
-                        </>
-                      ) : null}
+                      <button
+                        type="button"
+                        disabled={busy || !has_retained_input}
+                        title={
+                          has_retained_input
+                            ? `Run only ${stageLabel(stage_id)}`
+                            : "Run the full pipeline once to capture this step input"
+                        }
+                        onClick={() => start("stage", stage_id)}
+                      >
+                        {pending_action === `stage:${stage_id}` ? (
+                          <LoaderCircle className="spin" size={12} />
+                        ) : (
+                          <Play size={12} />
+                        )}
+                        Run step
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !has_retained_input}
+                        title={`Rerun ${stageLabel(stage_id)} and every following step`}
+                        onClick={() => start("from_stage", stage_id)}
+                      >
+                        {pending_action === `from_stage:${stage_id}` ? (
+                          <LoaderCircle className="spin" size={12} />
+                        ) : (
+                          <RotateCcw size={12} />
+                        )}
+                        Run from here
+                      </button>
                     </div>
                   </li>
                 )
