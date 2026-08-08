@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import type { LocalRunMode, LocalRunSummary } from "@/shared/local-run"
+import type { PublicPipelineSnapshot } from "@/shared/job-types"
 import type {
   PipelineDefinition,
   PipelineExecutionTarget,
@@ -203,6 +204,7 @@ export async function executePipeline(input: {
   taskId?: string
   runDir: string
   signal?: AbortSignal
+  on_snapshot?: (snapshot: PublicPipelineSnapshot) => void
 }): Promise<PipelineRunResult<PipelineOutputMap>> {
   const processRunner = new BunProcessRunner()
   const agentClient = new TsciAgentClient({
@@ -248,6 +250,7 @@ export async function executePipeline(input: {
           pipeline: projected,
           pipelines: { ...job.pipelines, component_generation: projected },
         })
+        input.on_snapshot?.(projected)
       },
     })) as PipelineRunResult<PipelineOutputMap>
   }
@@ -288,6 +291,7 @@ export async function executePipeline(input: {
         input.jobStore.updateJob(job.job_id, {
           pipelines: { ...job.pipelines, typical_application: projected },
         })
+        input.on_snapshot?.(projected)
       },
     })) as PipelineRunResult<PipelineOutputMap>
   }
@@ -316,13 +320,13 @@ export async function executePipeline(input: {
         dependencyOutputs: input.local.dependencyOutputs,
       }),
       on_snapshot: (snapshot) => {
-        input.modelRunStore.updateModelRun(context.model_run_id, {
-          pipeline: projectPublicPipelineSnapshot({
-            snapshot,
-            artifact_root: input.local.jobDir,
-            private_roots: [context.model_dir, input.runDir],
-          }),
+        const projected = projectPublicPipelineSnapshot({
+          snapshot,
+          artifact_root: input.local.jobDir,
+          private_roots: [context.model_dir, input.runDir],
         })
+        input.modelRunStore.updateModelRun(context.model_run_id, { pipeline: projected })
+        input.on_snapshot?.(projected)
       },
     })) as PipelineRunResult<PipelineOutputMap>
   }

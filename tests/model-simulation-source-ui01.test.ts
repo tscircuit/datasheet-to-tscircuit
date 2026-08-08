@@ -92,7 +92,5 @@ test("Create Simulation TSX publishes every source without pre-running validatio
     { x: 0, y: 0 },
     { x: 0.01, y: 3.3 },
   ])
-  expect(await readFile(join(model_dir, "current-preview/cases/startup.circuit.tsx"), "utf8")).toBe(
-    source,
-  )
+  expect(await readFile(join(model_dir, "current-preview/cases/startup.circuit.tsx"), "utf8")).toBe(source)
 })

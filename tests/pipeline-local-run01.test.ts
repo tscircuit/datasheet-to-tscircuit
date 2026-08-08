@@ -216,17 +216,21 @@ test("input references and --job clone while a positional job runs in place", as
     if (!summary.target_job_id) throw new Error("Expected the Local run to select a target job")
     expect(localInput.execution_context.job_id).toBe(summary.target_job_id)
 
-    const sourceLocal = (await runDebugCli([
-      "local",
-      "run",
-      "local-job",
-      "--pipeline",
-      "component_generation",
-      "--task",
-      "prepare",
-      "--root",
-      temporaryRoot,
-    ])) as LocalRunSummary
+    const progressEvents: string[] = []
+    const sourceLocal = (await runDebugCli(
+      [
+        "local",
+        "run",
+        "local-job",
+        "--pipeline",
+        "component_generation",
+        "--task",
+        "prepare",
+        "--root",
+        temporaryRoot,
+      ],
+      { on_progress: ({ kind }) => progressEvents.push(kind) },
+    )) as LocalRunSummary
     expect(sourceLocal).toMatchObject({
       version: 2,
       execution_kind: "in_place",
@@ -235,6 +239,8 @@ test("input references and --job clone while a positional job runs in place", as
       workspace_dir: sourceJobDir,
       status: "completed",
     })
+    expect(progressEvents).toContain("started")
+    expect(progressEvents).toContain("pipeline")
     expect(await readFile(join(sourceJobDir, "datasheet.pdf"), "utf8")).toBe(
       "%PDF-1.4\nLocal fixture\n%%EOF\n",
     )
@@ -483,10 +489,7 @@ test("a SPICE clone receives new job/model identities and no cross-wired accepte
     const retainedBundle = await loadPipelineTaskInputBundle(inputPath)
 
     const laterModelSource = ".subckt fixture IN OUT\nR1 IN OUT 2k\n.ends fixture\n"
-    const laterRevision = createHash("sha256")
-      .update(laterModelSource.trim())
-      .digest("hex")
-      .slice(0, 16)
+    const laterRevision = createHash("sha256").update(laterModelSource.trim()).digest("hex").slice(0, 16)
     modelRunStore.projectDevelopmentModel("source-model", {
       model_source: laterModelSource,
       model_card: "Later in-place development fixture",

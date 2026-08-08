@@ -6,7 +6,12 @@ import type { DebugPipelineId, DebugRunMode } from "@/shared/pipeline-debug"
 import type { JobRunnerContext } from "./component-workflow/types"
 import { JobStore } from "./job-store"
 import { restorePersistedJob } from "./job-restorer"
-import { listLocalRuns, readLocalRunSummary } from "./local-runs"
+import {
+  listLocalRuns,
+  reconcileInterruptedLocalRun,
+  reconcileInterruptedLocalRuns,
+  readLocalRunSummary,
+} from "./local-runs"
 import { ModelRunStore } from "./model-run-store"
 import type { ModelRunnerContext } from "./model-workflow/types"
 import { loadPipelineTaskInputBundle } from "./pipeline"
@@ -249,7 +254,11 @@ export function createLocalRunApiHandler(context: LocalRunApiContext) {
     const requestUrl = new URL(request.url)
 
     if (requestUrl.pathname === "/api/local-runs" && request.method === "GET") {
-      const local_runs = latestLocalRunPerJob(await listLocalRuns(context.local_runs_root))
+      const local_runs = latestLocalRunPerJob(
+        await reconcileInterruptedLocalRuns(context.local_runs_root, {
+          excluded_ids: serverLaunchedRuns,
+        }),
+      )
       for (const summary of [...local_runs].reverse()) {
         void synchronize(summary).catch((error) => {
           console.error("[local-run] checkpoint_refresh_failed", {
@@ -264,7 +273,9 @@ export function createLocalRunApiHandler(context: LocalRunApiContext) {
       const localRunId = requestUrl.searchParams.get("local_run_id")?.trim()
       if (!localRunId) return errorResponse(400, "local_run_id_required", "local_run_id is required.")
       try {
-        const summary = await readLocalRunSummary(context.local_runs_root, localRunId)
+        const summary = serverLaunchedRuns.has(localRunId)
+          ? await readLocalRunSummary(context.local_runs_root, localRunId)
+          : await reconcileInterruptedLocalRun(context.local_runs_root, localRunId)
         if (summary.version === 2 && summary.target_job_id) {
           await synchronize(summary)
           const job = context.job_store.getJob(summary.target_job_id)

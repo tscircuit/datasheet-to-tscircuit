@@ -7,6 +7,7 @@ import { atomicWriteJsonSync } from "../infrastructure/persistence/atomic-write"
 import { restoreJobDirectory } from "../job-restorer/restore-job-directory"
 import { restoreModelDirectory } from "../job-restorer/restore-model-directory"
 import { JobStore } from "../job-store"
+import { LOCAL_RUN_HEARTBEAT_INTERVAL_MS } from "../local-runs"
 import { ModelRunStore } from "../model-run-store"
 import {
   loadPipelineTaskInputBundle,
@@ -25,6 +26,14 @@ export interface PipelineJobExecutionContext {
   jobStore: JobStore
   modelRunStore: ModelRunStore
 }
+
+export type LocalRunProgressEvent =
+  | { readonly kind: "started" | "heartbeat"; readonly summary: LocalRunSummary }
+  | {
+      readonly kind: "pipeline"
+      readonly summary: LocalRunSummary
+      readonly pipeline: PublicPipelineSnapshot
+    }
 
 function requiredContextString(context: Readonly<Record<string, PipelineJsonValue>>, key: string): string {
   const value = context[key]
@@ -272,6 +281,8 @@ export async function createPipelineJobRun(input: {
   mode: LocalRunMode
   taskId?: string
   parentLocalRunId?: string
+  signal?: AbortSignal
+  on_progress?: (event: LocalRunProgressEvent) => void
 }): Promise<PreparedPipelineLocalRun> {
   validateLocalInput(input)
   const targetJob = input.context.jobStore.getJob(input.targetJobId)
@@ -357,6 +368,7 @@ export async function createPipelineJobRun(input: {
     context: envelope.execution_context,
     dependencyOutputs: envelope.dependency_outputs,
   }
+  const createdAt = new Date().toISOString()
   const initialSummary: LocalRunSummary = {
     version: 2,
     local_run_id: localRunId,
@@ -370,7 +382,8 @@ export async function createPipelineJobRun(input: {
     ...(input.parentLocalRunId ? { parent_local_run_id: input.parentLocalRunId } : {}),
     file_name: targetJob.file_name,
     status: "running",
-    created_at: new Date().toISOString(),
+    created_at: createdAt,
+    heartbeat_at: createdAt,
     execution_dir: executionDir,
     workspace_dir: targetJobDir,
     input_path: inputPath,
@@ -396,6 +409,37 @@ export async function createPipelineJobRun(input: {
       envelope.pipeline_id === "spice_generation"
         ? requiredContextString(envelope.execution_context, "model_run_id")
         : undefined
+    let heartbeatSummary = initialSummary
+    let heartbeatTimer: ReturnType<typeof setInterval> | undefined
+    const reportProgress = (event: LocalRunProgressEvent) => {
+      try {
+        input.on_progress?.(event)
+      } catch (error) {
+        console.error("[local-run] progress_observer_failed", {
+          local_run_id: localRunId,
+          cause: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    const refreshHeartbeat = () => {
+      heartbeatSummary = { ...heartbeatSummary, heartbeat_at: new Date().toISOString() }
+      try {
+        atomicWriteJsonSync(summaryPath, heartbeatSummary)
+        reportProgress({ kind: "heartbeat", summary: heartbeatSummary })
+      } catch (error) {
+        console.error("[local-run] heartbeat_write_failed", {
+          local_run_id: localRunId,
+          cause: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) clearInterval(heartbeatTimer)
+      heartbeatTimer = undefined
+    }
+    reportProgress({ kind: "started", summary: heartbeatSummary })
+    refreshHeartbeat()
+    heartbeatTimer = setInterval(refreshHeartbeat, LOCAL_RUN_HEARTBEAT_INTERVAL_MS)
     try {
       if (modelRunId) {
         input.context.modelRunStore.startSegment(modelRunId)
@@ -410,6 +454,7 @@ export async function createPipelineJobRun(input: {
         })
       }
     } catch (error) {
+      stopHeartbeat()
       if (modelRunId) input.context.modelRunStore.releaseModelExecution(modelRunId)
       else input.context.jobStore.releasePipelineExecution(input.targetJobId, envelope.pipeline_id)
       atomicWriteJsonSync(summaryPath, {
@@ -421,6 +466,13 @@ export async function createPipelineJobRun(input: {
       execution = Promise.reject(error)
       return execution
     }
+    const storeSignal = modelRunId
+      ? input.context.modelRunStore.getCancellationSignal(modelRunId)
+      : input.context.jobStore.getCancellationSignal(input.targetJobId)
+    const executionSignal =
+      storeSignal && input.signal
+        ? AbortSignal.any([storeSignal, input.signal])
+        : (input.signal ?? storeSignal)
     execution = executePipeline({
       rootDir: input.context.rootDir,
       local,
@@ -430,11 +482,13 @@ export async function createPipelineJobRun(input: {
       mode: input.mode,
       taskId: input.taskId,
       runDir,
-      signal: modelRunId
-        ? input.context.modelRunStore.getCancellationSignal(modelRunId)
-        : input.context.jobStore.getCancellationSignal(input.targetJobId),
+      signal: executionSignal,
+      on_snapshot: (pipeline) => {
+        reportProgress({ kind: "pipeline", summary: heartbeatSummary, pipeline })
+      },
     })
       .then((result) => {
+        stopHeartbeat()
         const failedStage = Object.values(result.stage_results).find(({ status }) => status === "failed")
         const resultError = failedStage?.status === "failed" ? failedStage.error.message : undefined
         const summary: LocalRunSummary = {
@@ -491,6 +545,7 @@ export async function createPipelineJobRun(input: {
         return summary
       })
       .catch((error) => {
+        stopHeartbeat()
         const summary: LocalRunSummary = {
           ...initialSummary,
           status: "failed",
@@ -521,6 +576,7 @@ export async function createPipelineJobRun(input: {
         throw error
       })
       .finally(() => {
+        stopHeartbeat()
         if (modelRunId) input.context.modelRunStore.releaseModelExecution(modelRunId)
         else input.context.jobStore.releasePipelineExecution(input.targetJobId, envelope.pipeline_id)
       })

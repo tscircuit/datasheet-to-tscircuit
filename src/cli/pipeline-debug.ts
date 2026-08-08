@@ -5,10 +5,15 @@ import type { LocalRunMode } from "@/shared/local-run"
 import { atomicWriteJsonSync } from "../server/infrastructure/persistence/atomic-write"
 import { restorePersistedJobs } from "../server/job-restorer"
 import { JobStore } from "../server/job-store"
-import { listLocalRuns } from "../server/local-runs"
+import { reconcileInterruptedLocalRuns } from "../server/local-runs"
 import { ModelRunStore } from "../server/model-run-store"
 import { loadPipelineTaskInputBundle } from "../server/pipeline"
-import { clonePipelineJob, createPipelineJobRun, validateLocalInput } from "../server/pipeline-local-run"
+import {
+  clonePipelineJob,
+  createPipelineJobRun,
+  type LocalRunProgressEvent,
+  validateLocalInput,
+} from "../server/pipeline-local-run"
 import {
   PIPELINE_REGISTRY,
   PIPELINE_TASK_CATALOG,
@@ -30,6 +35,11 @@ Commands:
 Every command writes machine-readable JSON. A positional job is the in-place target.
 --job is a source reference and creates a new regular job before execution.
 `
+
+export interface DebugCliOptions {
+  signal?: AbortSignal
+  on_progress?: (event: LocalRunProgressEvent) => void
+}
 
 function option({ args, name }: { args: readonly string[]; name: string }): string | undefined {
   const index = args.indexOf(name)
@@ -131,7 +141,15 @@ async function inspectInput(path: string) {
   }
 }
 
-async function runLocalJob({ args, rootDir }: { args: readonly string[]; rootDir: string }) {
+async function runLocalJob({
+  args,
+  rootDir,
+  options,
+}: {
+  args: readonly string[]
+  rootDir: string
+  options: DebugCliOptions
+}) {
   const targetJobId = args[2] && !args[2].startsWith("--") ? args[2] : undefined
   const referencedJobId = option({ args, name: "--job" })
   if (targetJobId && referencedJobId) {
@@ -211,23 +229,25 @@ async function runLocalJob({ args, rootDir }: { args: readonly string[]; rootDir
       },
     }
   }
-  return (
-    await createPipelineJobRun({
-      context: executionContext,
-      bundle,
-      targetJobId: executionTargetJobId,
-      sourceJobId,
-      executionKind,
-      mode,
-      taskId: mode === "pipeline" ? undefined : taskId,
-    })
-  ).execute()
+  const prepared = await createPipelineJobRun({
+    context: executionContext,
+    bundle,
+    targetJobId: executionTargetJobId,
+    sourceJobId,
+    executionKind,
+    mode,
+    taskId: mode === "pipeline" ? undefined : taskId,
+    signal: options.signal,
+    on_progress: options.on_progress,
+  })
+  return prepared.execute()
 }
 
 async function runReferencedInput(input: {
   rootDir: string
   bundle: Awaited<ReturnType<typeof loadPipelineTaskInputBundle>>
   mode: LocalRunMode
+  options: DebugCliOptions
 }) {
   validateLocalInput({
     bundle: input.bundle,
@@ -260,11 +280,13 @@ async function runReferencedInput(input: {
       executionKind: "clone",
       mode: input.mode,
       ...(input.mode === "task" ? { taskId: input.bundle.envelope.task_id } : {}),
+      signal: input.options.signal,
+      on_progress: input.options.on_progress,
     })
   ).execute()
 }
 
-export async function runDebugCli(args = Bun.argv.slice(2)): Promise<unknown> {
+export async function runDebugCli(args = Bun.argv.slice(2), options: DebugCliOptions = {}): Promise<unknown> {
   if (args.length === 0 || args.includes("--help") || args[0] === "help") return { help: HELP }
   const rootDir = resolve(option({ args, name: "--root" }) ?? process.cwd())
 
@@ -295,7 +317,10 @@ export async function runDebugCli(args = Bun.argv.slice(2)): Promise<unknown> {
   if (args[0] === "local" && args[1] === "list") {
     assertArguments({ args, positional_count: 2, allowed_options: ["--root"] })
     const localRunsRoot = join(rootDir, ".runtime", "local")
-    return { local_runs_root: localRunsRoot, local_runs: await listLocalRuns(localRunsRoot) }
+    return {
+      local_runs_root: localRunsRoot,
+      local_runs: await reconcileInterruptedLocalRuns(localRunsRoot),
+    }
   }
   if (args[0] === "task" && args[1] === "inspect") {
     assertArguments({ args, positional_count: 2, allowed_options: ["--input"] })
@@ -304,12 +329,12 @@ export async function runDebugCli(args = Bun.argv.slice(2)): Promise<unknown> {
   if (args[0] === "task" && args[1] === "run") {
     assertArguments({ args, positional_count: 2, allowed_options: ["--input", "--root"] })
     const bundle = await loadPipelineTaskInputBundle(requiredOption({ args, name: "--input" }))
-    return runReferencedInput({ rootDir, bundle, mode: "task" })
+    return runReferencedInput({ rootDir, bundle, mode: "task", options })
   }
   if (args[0] === "pipeline" && args[1] === "run") {
     assertArguments({ args, positional_count: 2, allowed_options: ["--input", "--root"] })
     const bundle = await loadPipelineTaskInputBundle(requiredOption({ args, name: "--input" }))
-    return runReferencedInput({ rootDir, bundle, mode: "pipeline" })
+    return runReferencedInput({ rootDir, bundle, mode: "pipeline", options })
   }
   if (args[0] === "local" && args[1] === "run") {
     const hasTarget = Boolean(args[2] && !args[2].startsWith("--"))
@@ -318,17 +343,81 @@ export async function runDebugCli(args = Bun.argv.slice(2)): Promise<unknown> {
       positional_count: hasTarget ? 3 : 2,
       allowed_options: ["--job", "--pipeline", "--task", "--from", "--repair-minutes", "--root"],
     })
-    return runLocalJob({ args, rootDir })
+    return runLocalJob({ args, rootDir, options })
   }
   throw new Error(`Unknown command.\n\n${HELP}`)
 }
 
+function elapsedLabel(startedAt: string): string {
+  const elapsedSeconds = Math.max(0, Math.floor((Date.now() - new Date(startedAt).valueOf()) / 1_000))
+  const minutes = Math.floor(elapsedSeconds / 60)
+  const seconds = elapsedSeconds % 60
+  return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`
+}
+
+function createStderrProgressReporter(): (event: LocalRunProgressEvent) => void {
+  let latestPipeline: PublicPipelineSnapshot | undefined
+  let lastHeartbeatAt = 0
+  let lastPipelineLine = ""
+  return (event) => {
+    if (event.kind === "started") {
+      lastHeartbeatAt = Date.now()
+      process.stderr.write(
+        `[local] ${event.summary.local_run_id} started ${event.summary.pipeline_id}/${event.summary.task_id ?? "pipeline"}\n`,
+      )
+      return
+    }
+    if (event.kind === "pipeline") {
+      latestPipeline = event.pipeline
+      const stages = Object.values(event.pipeline.stage_results)
+      const completed = stages.filter(({ status }) => status === "completed").length
+      const active = stages.find(({ status }) => status === "running")
+      const line = active
+        ? `[local] ${active.stage_id} running (${completed}/${stages.length} completed)`
+        : `[local] ${event.pipeline.status} (${completed}/${stages.length} completed)`
+      if (line !== lastPipelineLine) {
+        process.stderr.write(`${line}\n`)
+        lastPipelineLine = line
+      }
+      return
+    }
+    const now = Date.now()
+    if (now - lastHeartbeatAt < 15_000) return
+    lastHeartbeatAt = now
+    const active = latestPipeline
+      ? Object.values(latestPipeline.stage_results).find(({ status }) => status === "running")
+      : undefined
+    process.stderr.write(
+      `[local] ${active?.stage_id ?? event.summary.task_id ?? event.summary.pipeline_id} still running (${elapsedLabel(event.summary.created_at)})\n`,
+    )
+  }
+}
+
 if (import.meta.main) {
-  runDebugCli()
+  const cancellation = new AbortController()
+  let signalExitCode: number | undefined
+  const signalHandlers = new Map<NodeJS.Signals, () => void>()
+  for (const [signal, exitCode] of [
+    ["SIGHUP", 129],
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const) {
+    const handler = () => {
+      signalExitCode = exitCode
+      process.stderr.write(`[local] ${signal} received; cancelling the active execution...\n`)
+      cancellation.abort(new Error(`Local execution interrupted by ${signal}`))
+    }
+    signalHandlers.set(signal, handler)
+    process.on(signal, handler)
+  }
+  runDebugCli(Bun.argv.slice(2), {
+    signal: cancellation.signal,
+    on_progress: createStderrProgressReporter(),
+  })
     .then((result) => {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
       if (isRecord(result) && (result.status === "failed" || result.status === "cancelled")) {
-        process.exitCode = 1
+        process.exitCode = signalExitCode ?? 1
       }
     })
     .catch((error) => {
@@ -344,6 +433,9 @@ if (import.meta.main) {
           2,
         )}\n`,
       )
-      process.exitCode = 1
+      process.exitCode = signalExitCode ?? 1
+    })
+    .finally(() => {
+      for (const [signal, handler] of signalHandlers) process.off(signal, handler)
     })
 }

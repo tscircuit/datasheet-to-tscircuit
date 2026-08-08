@@ -332,8 +332,7 @@ export const repairModelStage = defineModelStage({
     const quality_message =
       `Repair completed its ${Math.ceil(initial_repair_budget_ms / 60_000)} minute budget after ${attempted_repairs} candidate(s), but the best model and TSX remain outside the validation target.\n` +
       formatModelRepairFeedback(repair_feedback)
-    const quality_hint =
-      `The best complete candidate remains visible. Repair used ${Math.ceil(repair_elapsed_ms / 1_000)} seconds without changing any reference artifact.`
+    const quality_hint = `The best complete candidate remains visible. Repair used ${Math.ceil(repair_elapsed_ms / 1_000)} seconds without changing any reference artifact.`
     await appendModelLog(
       services.model_run_store,
       context.model_run_id,
