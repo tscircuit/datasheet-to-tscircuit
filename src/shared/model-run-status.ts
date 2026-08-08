@@ -8,7 +8,7 @@ export function isModelRunPaused(model_run: Pick<ModelRun, "status" | "pipeline"
   if (model_run.status !== "complete") return false
   const pipeline = model_run.pipeline
   if (pipeline?.pipeline_id !== "spice_generation") return false
-  return pipeline.stage_results.publish?.status === "skipped"
+  return pipeline.stage_results.publish?.status !== "completed"
 }
 
 /** Counts workflow progress through the furthest completed stage; later skipped stages add nothing. */

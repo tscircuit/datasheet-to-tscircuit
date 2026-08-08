@@ -147,7 +147,7 @@ test("a completed task-only SPICE run is not presented as an interrupted full pi
     phase: "complete",
     message: "Local task create_comparison_graphs completed",
   })
-  expect(projection?.update.pipeline?.stage_results.publish?.status).toBe("skipped")
+  expect(projection?.update.pipeline?.stage_results.publish?.status).toBe("pending")
   expect(
     isModelRunPaused({
       status: projection!.update.status,
@@ -191,6 +191,10 @@ test("the server lists CLI Local runs, displays their output, and starts another
       agent_bin: join(rootDir, "node_modules", ".bin", "tsci-agent"),
       tsci_bin: join(rootDir, "node_modules", ".bin", "tsci"),
     })
+
+    expect(
+      await handler(new Request(`http://localhost/?local_run_id=${encodeURIComponent(first.local_run_id)}`)),
+    ).toBeUndefined()
 
     const listResponse = await handleResponse(handler, new Request("http://localhost/api/local-runs"))
     expect(listResponse.ok).toBe(true)

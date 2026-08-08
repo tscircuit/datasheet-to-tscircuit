@@ -79,11 +79,10 @@ export function PipelineDebugger({
   const [error_message, setErrorMessage] = useState<string>()
   const active_pipeline = PIPELINE_DEBUG_CATALOG.find(({ pipeline_id }) => pipeline_id === active_pipeline_id)
   const local_snapshot = local_run ? projectLocalPipelineSnapshot(local_run) : undefined
+  const viewing_local_pipeline = Boolean(local_run && active_pipeline_id === local_run.pipeline_id)
   const snapshot = active_pipeline_id
-    ? local_run
-      ? active_pipeline_id === local_run.pipeline_id
-        ? local_snapshot
-        : undefined
+    ? viewing_local_pipeline
+      ? local_snapshot
       : getSnapshot(active_pipeline_id, job, model_run)
     : undefined
 
@@ -112,15 +111,12 @@ export function PipelineDebugger({
     <>
       <div className="pipeline-debug-buttons" aria-label="Pipeline debuggers">
         {PIPELINE_DEBUG_CATALOG.map((pipeline) => {
-          const pipeline_snapshot = getSnapshot(pipeline.pipeline_id, job, model_run)
           const is_local_pipeline = local_run?.pipeline_id === pipeline.pipeline_id
-          const button_status = local_run
-            ? is_local_pipeline
-              ? local_run.status
-              : undefined
-            : pipeline_snapshot?.status
+          const pipeline_snapshot = is_local_pipeline
+            ? local_snapshot
+            : getSnapshot(pipeline.pipeline_id, job, model_run)
           const disabled = local_run
-            ? !is_local_pipeline
+            ? false
             : !job.is_complete ||
               (pipeline.pipeline_id === "spice_generation" && !model_run) ||
               pipeline_snapshot?.status === "running"
@@ -137,11 +133,13 @@ export function PipelineDebugger({
                 local_run
                   ? is_local_pipeline
                     ? `Inspect Local ${pipeline.title} pipeline`
-                    : `${pipeline.title} was not run by this Local run`
+                    : pipeline_snapshot
+                      ? `Inspect ${pipeline.title} pipeline state`
+                      : `${pipeline.title} has not run`
                   : `Debug ${pipeline.title} pipeline`
               }
             >
-              {button_status === "running" ? <LoaderCircle className="spin" size={12} /> : <Bug size={12} />}
+              <Bug size={12} />
               {pipeline.title}
             </button>
           )
@@ -164,7 +162,7 @@ export function PipelineDebugger({
             <header>
               <div>
                 <span className="eyebrow">
-                  <Bug size={13} /> {local_run ? "Local pipeline" : "Pipeline debugger"}
+                  <Bug size={13} /> {viewing_local_pipeline ? "Local pipeline" : "Pipeline debugger"}
                 </span>
                 <h2 id="pipeline-debug-title">{active_pipeline.title}</h2>
                 <p>{active_pipeline.description}</p>
@@ -182,20 +180,20 @@ export function PipelineDebugger({
               <div>
                 <strong>{snapshot?.status ?? "Not run"}</strong>
                 <span>
-                  {local_run && snapshot
+                  {viewing_local_pipeline && local_run && snapshot
                     ? `${
                         local_run.mode === "pipeline"
                           ? "Whole pipeline"
                           : local_run.mode === "task"
                             ? `Only ${stageLabel(local_run.task_id ?? "task")}`
                             : `From ${stageLabel(local_run.task_id ?? "task")}`
-                      } · ${Object.values(snapshot.stage_results).filter(({ status }) => status !== "skipped").length} of ${active_pipeline.stages.length} tasks executed`
+                      } · ${Object.values(snapshot.stage_results).filter(({ status }) => status === "completed").length} of ${active_pipeline.stages.length} tasks completed`
                     : snapshot
                       ? `Latest invocation · ${snapshot.sequence} events`
                       : "Run the pipeline once to retain inputs for individual step reruns."}
                 </span>
               </div>
-              {local_run ? (
+              {viewing_local_pipeline && local_run ? (
                 <button
                   className="primary-button"
                   type="button"
@@ -205,7 +203,7 @@ export function PipelineDebugger({
                   {is_rerunning_local ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}
                   Run again locally
                 </button>
-              ) : (
+              ) : !local_run ? (
                 <button
                   className="primary-button"
                   type="button"
@@ -221,7 +219,7 @@ export function PipelineDebugger({
                   )}
                   Run whole pipeline locally
                 </button>
-              )}
+              ) : null}
             </div>
 
             {error_message && (
@@ -247,7 +245,7 @@ export function PipelineDebugger({
                       {stage?.duration_ms === undefined ? "—" : `${(stage.duration_ms / 1000).toFixed(1)}s`}
                     </span>
                     <div className="pipeline-stage-actions">
-                      {local_run ? (
+                      {viewing_local_pipeline && local_run ? (
                         <>
                           <button
                             type="button"
@@ -280,7 +278,7 @@ export function PipelineDebugger({
                             Run locally from here
                           </button>
                         </>
-                      ) : (
+                      ) : !local_run ? (
                         <>
                           <button
                             type="button"
@@ -313,7 +311,7 @@ export function PipelineDebugger({
                             Run locally from here
                           </button>
                         </>
-                      )}
+                      ) : null}
                     </div>
                   </li>
                 )

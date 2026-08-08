@@ -206,6 +206,10 @@ export function createLocalRunApiHandler(context: LocalRunApiContext) {
       }
     }
 
+    // A page refresh retains local_run_id in the browser URL. Let the normal
+    // application/static-file handler serve non-API requests.
+    if (!requestUrl.pathname.startsWith("/api/")) return undefined
+
     const localRunId = requestUrl.searchParams.get("local_run_id")?.trim()
     if (!localRunId) return undefined
     let local: Awaited<ReturnType<typeof loadLocalRunWorkspace>>
