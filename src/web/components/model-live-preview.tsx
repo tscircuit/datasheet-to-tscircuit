@@ -126,53 +126,32 @@ function ModelCode({ preview }: { preview: ModelCircuitPreviewData }) {
   )
 }
 
-function CircuitPlaceholder({ preview }: { preview?: ModelCircuitPreviewData }) {
-  const title =
-    preview?.build_status === "building"
-      ? "Building circuit"
-      : preview?.build_status === "failed"
-        ? "Circuit build failed"
-        : preview
-          ? "Benchmark TSX is source-ready"
-          : "Waiting for benchmark TSX"
+function TsxPlaceholder({
+  preview,
+  error_message,
+}: {
+  preview?: ModelCircuitPreviewData
+  error_message?: string
+}) {
+  const has_failed = Boolean(error_message || preview?.build_status === "failed")
+  const has_tsx = Boolean(preview?.code)
+  const title = has_failed ? "TSX failed to load" : has_tsx ? "TSX loading" : "TSX not available yet"
   return (
     <div className="model-preview-placeholder">
-      {preview?.build_status === "building" ? (
+      {!has_failed && has_tsx ? (
         <LoaderCircle className="spin" size={25} />
+      ) : has_failed ? (
+        <AlertTriangle size={25} />
       ) : (
         <FlaskConical size={25} />
       )}
       <strong>{title}</strong>
       <p>
-        {preview?.error_message ??
-          (preview?.build_status === "building"
-            ? "tsci is building this benchmark. The viewer will use the first persisted Circuit JSON output."
-            : preview
-              ? "No Circuit JSON snapshot is stored for this benchmark, so the source is shown here. The analog viewer appears only after tscircuit stores a completed transient waveform."
-              : "This appears as soon as the agent writes its first benchmark circuit.")}
-      </p>
-      {preview?.code && (
-        <pre>
-          <code>{preview.code}</code>
-        </pre>
-      )}
-    </div>
-  )
-}
-
-function AnalogPlaceholder({ preview }: { preview?: ModelCircuitPreviewData }) {
-  return (
-    <div className="model-preview-placeholder">
-      {preview?.build_status === "building" ? (
-        <LoaderCircle className="spin" size={25} />
-      ) : (
-        <Activity size={25} />
-      )}
-      <strong>Waiting for analog simulation</strong>
-      <p>
-        {preview
-          ? "The analog viewer will appear after tscircuit stores a completed transient waveform for this benchmark."
-          : "This appears after a benchmark TSX produces a completed transient waveform."}
+        {error_message ??
+          preview?.error_message ??
+          (has_tsx
+            ? "Loading the generated TSX into the circuit viewer."
+            : "This view will load when the generated TSX becomes available.")}
       </p>
     </div>
   )
@@ -273,9 +252,9 @@ function ModelCircuitPreview({
       <div className="model-circuit-split">
         <div className="model-runframe-shell model-schematic-code-runframe">
           {!preview || !runframe_circuit_json ? (
-            <CircuitPlaceholder preview={preview} />
+            <TsxPlaceholder preview={preview} error_message={runtime_error} />
           ) : (
-            <Suspense fallback={<CircuitPlaceholder preview={preview} />}>
+            <Suspense fallback={<TsxPlaceholder preview={preview} />}>
               <CircuitJsonPreview
                 circuitJson={runframe_circuit_json}
                 code={preview?.code}
@@ -297,7 +276,7 @@ function ModelCircuitPreview({
         </div>
         <div className="model-runframe-shell model-analog-only-runframe">
           {(show_analog_simulation || runs_source_in_browser) && analog_circuit_json ? (
-            <Suspense fallback={<AnalogPlaceholder preview={preview} />}>
+            <Suspense fallback={<TsxPlaceholder preview={preview} />}>
               <CircuitJsonPreview
                 circuitJson={analog_circuit_json}
                 code={preview?.code}
@@ -314,7 +293,7 @@ function ModelCircuitPreview({
               />
             </Suspense>
           ) : (
-            <AnalogPlaceholder preview={preview} />
+            <TsxPlaceholder preview={preview} error_message={runtime_error} />
           )}
         </div>
       </div>

@@ -364,10 +364,11 @@ test("operating-point artifacts are shown as specification checks, never fake gr
   expect(html).not.toContain("Peak error")
   expect(html).not.toContain("Matches reference")
   expect(html).toContain("model-analog-only-runframe")
-  expect(html).toContain("Waiting for analog simulation")
+  expect(html).toContain("TSX loading")
+  expect(html).not.toContain("Waiting for analog simulation")
 })
 
-test("a source-ready benchmark does not claim an automatic Circuit JSON simulation", () => {
+test("a source-ready benchmark uses the same loading state in both TSX views", () => {
   const html = renderToStaticMarkup(
     createElement(ModelLivePreview, {
       job_id: "job_1",
@@ -382,9 +383,10 @@ test("a source-ready benchmark does not claim an automatic Circuit JSON simulati
     }),
   )
 
-  expect(html).toContain("Benchmark TSX is source-ready")
-  expect(html).toContain("No Circuit JSON snapshot is stored for this benchmark")
-  expect(html).toContain("analog viewer appears only after tscircuit stores a completed transient waveform")
+  expect(html.match(/TSX loading/g)).toHaveLength(2)
+  expect(html).toContain("Loading the generated TSX into the circuit viewer.")
+  expect(html).not.toContain("Benchmark TSX is source-ready")
+  expect(html).not.toContain("Waiting for analog simulation")
   expect(html).not.toContain("automatically runs one preview point")
 })
 
@@ -815,8 +817,9 @@ test("found references use the normal workspace with both TSX views and an empty
   )
 
   expect(html.match(/model-preview-workspace/g)).toHaveLength(1)
-  expect(html).toContain("Waiting for benchmark TSX")
-  expect(html).toContain("Waiting for analog simulation")
+  expect(html.match(/TSX not available yet/g)).toHaveLength(2)
+  expect(html).not.toContain("Waiting for benchmark TSX")
+  expect(html).not.toContain("Waiting for analog simulation")
   expect(html).toContain("Reference graph comparison")
   expect(html).toContain("Waiting for digitized evidence")
   expect(html).toContain(

@@ -420,8 +420,9 @@ test("model panel keeps pipeline progress without duplicating agent or task hist
   )
 
   expect(html).toContain("1/2 stages")
-  expect(html).toContain("Waiting for benchmark TSX")
-  expect(html).toContain("Waiting for analog simulation")
+  expect(html.match(/TSX not available yet/g)).toHaveLength(2)
+  expect(html).not.toContain("Waiting for benchmark TSX")
+  expect(html).not.toContain("Waiting for analog simulation")
   expect(html).toContain("Reference graph comparison")
   expect(html).not.toContain("Model execution trace")
   expect(html).not.toContain("internal only stage")
