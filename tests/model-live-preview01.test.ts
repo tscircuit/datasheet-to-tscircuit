@@ -8,6 +8,7 @@ import {
   getGraphAxisLayout,
   getModelPreviewBundleScopeKey,
   getRunframeCircuitJson,
+  getSourceRuntimeAnalogCircuitJson,
   hasRunnableAnalogPreviewBundle,
   hasRunnableAnalogSimulation,
   MODEL_ANALOG_ONLY_TABS,
@@ -171,6 +172,25 @@ test("the analog viewer requires a completed tscircuit transient waveform", () =
   expect(hasRunnableAnalogSimulation({ ...transient, analog_simulation_status: "failed" })).toBe(false)
   expect(hasRunnableAnalogSimulation({ ...transient, analog_simulation_status: undefined })).toBe(false)
   expect(hasRunnableAnalogSimulation({ ...transient, analysis_type: undefined })).toBe(false)
+
+  const source_ready = {
+    ...transient,
+    build_status: "source_ready" as const,
+    analog_simulation_status: undefined,
+    circuit_json: undefined,
+  }
+  expect(
+    getSourceRuntimeAnalogCircuitJson({
+      preview: source_ready,
+      runtime_circuit_json: transient.circuit_json,
+    }),
+  ).toBe(transient.circuit_json)
+  expect(
+    getSourceRuntimeAnalogCircuitJson({
+      preview: { ...source_ready, analysis_type: "operating_point" },
+      runtime_circuit_json: transient.circuit_json,
+    }),
+  ).toBeUndefined()
 })
 
 test("analog rendering requires one atomic TSX, reference, and viewer-result bundle", () => {

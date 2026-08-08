@@ -475,6 +475,23 @@ export class ModelRunStore {
     })
   }
 
+  /** Publishes Create Simulation TSX's source-only circuit previews. */
+  projectSimulationSources(
+    model_run_id: string,
+    input: {
+      preview_options: ModelPreviewOption[]
+      circuit_preview: NonNullable<ModelRun["circuit_preview"]>
+      reference_preview: NonNullable<ModelRun["reference_preview"]>
+    },
+  ): ModelRun {
+    const record = this.requireRecord(model_run_id)
+    return this.mutateAndPublish(record, (candidate) => {
+      candidate.preview_options = input.preview_options
+      candidate.circuit_preview = input.circuit_preview
+      candidate.reference_preview = input.reference_preview
+    })
+  }
+
   /**
    * Atomically projects a fully persisted, non-accepted candidate validation
    * bundle into the live view. Accepted model fields remain untouched until the
