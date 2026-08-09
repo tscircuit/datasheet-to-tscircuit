@@ -359,6 +359,7 @@ function deterministicAgent(calls: string[]): AgentClient {
           )}\n`,
         )
         if (input.phase_label.startsWith("Digitize reference graph ")) {
+          expect(existsSync(join(input.workspace, "reference-graph.png"))).toBe(true)
           const candidate = (await Bun.file(
             join(input.workspace, "model-reference-observation.json"),
           ).json()) as { graphs: Array<Record<string, unknown>> }

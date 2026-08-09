@@ -629,6 +629,49 @@ test("typed process failures retain their actionable code in the pipeline trace"
   }
 })
 
+test("exhausted provider transport remains retryable in the pipeline trace", async () => {
+  const workspace_dir = await mkdtemp(join(tmpdir(), "pipeline-transport-failure-"))
+  const defineStage = createPipelineStageFactory<
+    { call_agent: { completed: boolean } },
+    Record<string, never>,
+    Record<string, never>
+  >()
+  try {
+    const result = await runPipeline({
+      definition: {
+        pipeline_id: "transport_failure",
+        stages: [
+          defineStage({
+            id: "call_agent",
+            depends_on: [],
+            execute() {
+              throw new ProcessError({
+                code: "process_transport_failed",
+                command_label: "reference agent",
+                message: "reference agent could not reach the AI provider after 4 transport attempts",
+              })
+            },
+          }),
+        ],
+      },
+      run_id: "transport_failure_run",
+      workspace_dir,
+      context: {},
+      services: {},
+    })
+    const stage = result.stage_results.call_agent
+    expect(stage.status).toBe("failed")
+    if (stage.status !== "failed") throw new Error("expected transport stage to fail")
+    expect(stage.error).toMatchObject({
+      code: "process_transport_failed",
+      operation: "run_external_process",
+      retryable: true,
+    })
+  } finally {
+    await rm(workspace_dir, { recursive: true, force: true })
+  }
+})
+
 type SkipOutputs = {
   optional_reference: { found: boolean }
   compare_reference: { compared: boolean }

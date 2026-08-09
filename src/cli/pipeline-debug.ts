@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, resolve } from "node:path"
 import type { PublicPipelineSnapshot } from "@/shared/job-types"
 import type { LocalRunMode } from "@/shared/local-run"
 import { atomicWriteJsonSync } from "../server/infrastructure/persistence/atomic-write"
-import { restorePersistedJobs } from "../server/job-restorer"
+import { restorePersistedJob, restorePersistedJobs } from "../server/job-restorer"
 import { JobStore } from "../server/job-store"
 import { reconcileInterruptedLocalRuns } from "../server/local-runs"
 import { ModelRunStore } from "../server/model-run-store"
@@ -32,7 +32,8 @@ Commands:
   debug task run --input <input.json>
   debug pipeline run --input <input.json>
 
-Every command writes machine-readable JSON. A positional job is the in-place target.
+Every command writes machine-readable JSON. Local run stdout is a compact result;
+the complete result is retained at summary_path. A positional job is the in-place target.
 --job is a source reference and creates a new regular job before execution.
 `
 
@@ -78,6 +79,58 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+export function projectDebugCliStdout(result: unknown): unknown {
+  if (
+    !isRecord(result) ||
+    (result.version !== 1 && result.version !== 2) ||
+    typeof result.local_run_id !== "string" ||
+    typeof result.pipeline_id !== "string" ||
+    typeof result.status !== "string" ||
+    typeof result.summary_path !== "string"
+  ) {
+    return result
+  }
+  const stages = isRecord(result.stage_results) ? Object.entries(result.stage_results) : []
+  const completed_stages = stages.flatMap(([stage_id, stage]) =>
+    isRecord(stage) && stage.status === "completed" ? [stage_id] : [],
+  )
+  const failed = stages.find(([, stage]) => isRecord(stage) && stage.status === "failed")
+  const failed_stage = failed?.[1]
+  const failed_error = isRecord(failed_stage) && isRecord(failed_stage.error) ? failed_stage.error : undefined
+  const error_message =
+    typeof failed_error?.message === "string"
+      ? failed_error.message.split("\n", 1)[0]!.slice(0, 500)
+      : typeof result.error_message === "string"
+        ? result.error_message.split("\n", 1)[0]!.slice(0, 500)
+        : undefined
+  return {
+    version: result.version,
+    local_run_id: result.local_run_id,
+    execution_kind: result.execution_kind,
+    mode: result.mode,
+    pipeline_id: result.pipeline_id,
+    task_id: result.task_id,
+    source_job_id: result.source_job_id,
+    target_job_id: result.target_job_id,
+    status: result.status,
+    created_at: result.created_at,
+    completed_at: result.completed_at,
+    summary_path: result.summary_path,
+    completed_stages,
+    ...(failed
+      ? {
+          failed_stage: {
+            stage_id: failed[0],
+            ...(typeof failed_error?.code === "string" ? { code: failed_error.code } : {}),
+            ...(error_message ? { message: error_message } : {}),
+          },
+        }
+      : error_message
+        ? { error_message }
+        : {}),
+  }
+}
+
 async function resolveInputPath({ jobDir, debugRef }: { jobDir: string; debugRef: string }): Promise<string> {
   const jobRoot = await realpath(jobDir)
   const unresolvedInputPath = resolve(jobRoot, debugRef, "input.json")
@@ -93,7 +146,7 @@ async function resolveInputPath({ jobDir, debugRef }: { jobDir: string; debugRef
   return inputPath
 }
 
-async function restoredState(rootDir: string) {
+async function restoredState(rootDir: string, selectedJobId?: string) {
   const jobsRoot = join(rootDir, ".runtime", "jobs")
   await mkdir(jobsRoot, { recursive: true })
   let restorationComplete = false
@@ -102,11 +155,32 @@ async function restoredState(rootDir: string) {
   }
   const jobStore = new JobStore({ checkpoint_writer: checkpointWriter })
   const modelRunStore = new ModelRunStore({ checkpoint_writer: checkpointWriter })
-  const restored = await restorePersistedJobs({
-    jobs_root: jobsRoot,
-    job_store: jobStore,
-    model_run_store: modelRunStore,
-  })
+  const restored = selectedJobId
+    ? await (async () => {
+        const jobDir = join(jobsRoot, selectedJobId)
+        const metadata = await lstat(jobDir).catch((error) => {
+          if (isRecord(error) && error.code === "ENOENT") return undefined
+          throw error
+        })
+        // Portable retained-input commands can clone a source job that no
+        // longer exists locally. In-place/--job commands reject it below.
+        if (!metadata) return { jobs_restored: 0, model_runs_restored: 0 }
+        const { job, model_run } = await restorePersistedJob({
+          job_id: selectedJobId,
+          job_dir: jobDir,
+          job_store: jobStore,
+          model_run_store: modelRunStore,
+        })
+        return {
+          jobs_restored: job ? 1 : 0,
+          model_runs_restored: model_run ? 1 : 0,
+        }
+      })()
+    : await restorePersistedJobs({
+        jobs_root: jobsRoot,
+        job_store: jobStore,
+        model_run_store: modelRunStore,
+      })
   restorationComplete = true
   return { jobsRoot, jobStore, modelRunStore, restored }
 }
@@ -180,7 +254,10 @@ async function runLocalJob({
     throw new Error(`Pipeline ${pipelineId} has no task ${taskId}`)
   }
 
-  const state = await restoredState(rootDir)
+  // A selected debug run is isolated from every unrelated persisted job.
+  // Full-store restoration belongs to list/server startup paths; requiring it
+  // here can make one local task hang or fail on another job's publication.
+  const state = await restoredState(rootDir, sourceJobId)
   const jobDir = state.jobStore.getJobDir(sourceJobId)
   if (!jobDir) throw new Error(`Job ${sourceJobId} was not found`)
   const snapshot = snapshotForPipeline({
@@ -258,7 +335,7 @@ async function runReferencedInput(input: {
   if (typeof sourceJobId !== "string" || !sourceJobId.trim()) {
     throw new Error("Retained input has no source job id")
   }
-  const state = await restoredState(input.rootDir)
+  const state = await restoredState(input.rootDir, sourceJobId)
   const executionContext = {
     rootDir: input.rootDir,
     jobsRoot: state.jobsRoot,
@@ -415,7 +492,7 @@ if (import.meta.main) {
     on_progress: createStderrProgressReporter(),
   })
     .then((result) => {
-      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+      process.stdout.write(`${JSON.stringify(projectDebugCliStdout(result), null, 2)}\n`)
       if (isRecord(result) && (result.status === "failed" || result.status === "cancelled")) {
         process.exitCode = signalExitCode ?? 1
       }

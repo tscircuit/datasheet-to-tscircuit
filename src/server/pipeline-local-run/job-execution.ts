@@ -242,7 +242,7 @@ function terminalJobStatus(status: LocalRunSummary["status"]) {
   return "failed" as const
 }
 
-function normalizePartialPipeline(input: {
+export function normalizePartialPipeline(input: {
   snapshot: PublicPipelineSnapshot | undefined
   baselineSnapshot?: PublicPipelineSnapshot
   mode: LocalRunMode
@@ -490,6 +490,14 @@ export async function createPipelineJobRun(input: {
       taskId: input.taskId,
       runDir,
       signal: executionSignal,
+      normalize_snapshot: (pipeline) =>
+        normalizePartialPipeline({
+          snapshot: pipeline,
+          baselineSnapshot: baselinePipeline,
+          mode: input.mode,
+          taskId: input.taskId,
+          status: "running",
+        }) ?? pipeline,
       on_snapshot: (pipeline) => {
         reportProgress({ kind: "pipeline", summary: heartbeatSummary, pipeline })
       },

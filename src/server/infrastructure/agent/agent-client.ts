@@ -57,6 +57,16 @@ async function waitForRetry(delay_ms: number, signal: AbortSignal): Promise<void
   })
 }
 
+function transportFailureDetail(output: string | undefined): string | undefined {
+  if (!output) return undefined
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .reverse()
+    .find((line) => line.length > 0 && isTransientAgentTransportFailure(line))
+    ?.slice(0, 500)
+}
+
 export class TsciAgentClient implements AgentClient {
   constructor(
     private readonly options: {
@@ -145,7 +155,20 @@ export class TsciAgentClient implements AgentClient {
         const transient =
           error.code === "process_exit_failed" &&
           Boolean(error.output_tail && isTransientAgentTransportFailure(error.output_tail))
-        if (!transient || attempt >= max_attempts || input.signal.aborted) throw error
+        if (!transient || input.signal.aborted) throw error
+        if (attempt >= max_attempts) {
+          const detail = transportFailureDetail(error.output_tail)
+          throw new ProcessError({
+            code: "process_transport_failed",
+            command_label: input.phase_label,
+            message:
+              `${input.phase_label} could not reach the AI provider after ${max_attempts} transport attempt(s)` +
+              (detail ? `: ${detail}` : ""),
+            exit_code: error.exit_code,
+            output_tail: error.output_tail,
+            cause: error,
+          })
+        }
         const retry_delay_ms = Math.min(30_000, retry_base_delay_ms * 2 ** (attempt - 1))
         await input.on_attempt?.({
           event: "retry_scheduled",

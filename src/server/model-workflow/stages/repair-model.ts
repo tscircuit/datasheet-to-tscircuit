@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises"
+import { readFile, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { AgentArtifactAttempt } from "../../infrastructure/agent"
 import { ProcessError } from "../../infrastructure/process"
@@ -245,11 +245,18 @@ export const repairModelStage = defineModelStage({
         })
         const improved = validation.passed || compareCandidateQuality(candidate_quality, best_quality) < 0
         if (!improved) {
+          // The model, TSX, diagnosis, and agent trace are sufficient to
+          // reproduce a rejected repair. Its multi-megabyte simulation/viewer
+          // bundle is neither live nor consumed by a later stage, so retaining
+          // one for every budget iteration makes repair storage grow without a
+          // bound. Keep complete bundles only for the baseline and candidates
+          // that become the new best revision.
+          await rm(validation_artifact_dir, { recursive: true, force: true })
           await appendModelLog(
             services.model_run_store,
             context.model_run_id,
             "system",
-            `Repair ${attempted_repairs} (${candidate.value.diagnosis.target}) did not improve the candidate; the live TSX, simulation, and plots were left unchanged.\n`,
+            `Repair ${attempted_repairs} (${candidate.value.diagnosis.target}) did not improve the candidate; its derived validation bundle was discarded and the live TSX, simulation, and plots were left unchanged.\n`,
           )
           continue
         }

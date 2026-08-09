@@ -172,6 +172,7 @@ function coloredResponseGraphPng(
     | "points_only"
     | "grid_only"
     | "ripple_band"
+    | "brightness_variant"
     | "discontinuous_stimulus_step",
 ): Uint8Array {
   const header = Buffer.alloc(13)
@@ -252,6 +253,10 @@ function coloredResponseGraphPng(
       drawLine(x, center_y + 3, x, center_y + 8, pale_blue)
       if ((x - 10) % 8 === 0) setPixel(x, center_y, blue)
     }
+  } else if (trace_shape === "brightness_variant") {
+    const pale_blue = [90, 130, 210] as const
+    drawLine(10, 90, 100, 50, blue, 3)
+    drawLine(100, 50, 190, 10, pale_blue, 3)
   } else if (trace_shape === "points_only") {
     for (let index = 0; index < 16; index += 1) {
       const ratio = index / 15
@@ -284,6 +289,7 @@ class ReferenceGraphCropRunner implements ProcessRunner {
       | "points_only"
       | "grid_only"
       | "ripple_band"
+      | "brightness_variant"
       | "discontinuous_stimulus_step" = "diagonal",
   ) {}
 
@@ -467,6 +473,10 @@ test("Find Reference Graphs rejects comparison fields and retains server-owned s
   expect(parsed.graphs[0]).not.toHaveProperty("electrical_binding")
   expect(parsed.graphs[0]).not.toHaveProperty("channels")
   expect(buildFoundReferenceGraphObserverPrompt()).toContain("exclusively to Create Comparison Graphs")
+  expect(buildReferenceGraphObserverPrompt()).toContain(
+    "reference-graph.png is the exact server-rendered crop",
+  )
+  expect(buildReferenceGraphObserverPrompt()).toContain("at most 96")
 })
 
 test("Find Reference Graphs rejects a crop that omits its own printed figure caption", async () => {
@@ -626,8 +636,8 @@ test("reference observation reports every invalid plotted channel in one correct
   expect(failure).toBeInstanceOf(AggregateError)
   const message = failure instanceof Error ? failure.message : ""
   expect(message).toContain("contains 2 invalid plotted channels")
-  expect(message).toContain("channels[0].digitized_curve.points must contain 13 through 48")
-  expect(message).toContain("channels[1].digitized_curve.points must contain 13 through 48")
+  expect(message).toContain("channels[0].digitized_curve.points must contain 13 through 96")
+  expect(message).toContain("channels[1].digitized_curve.points must contain 13 through 96")
 })
 
 test("reference observation reports invalid graph entries together", () => {
@@ -2350,6 +2360,17 @@ describe("independent reference-graph observation", () => {
     })
   })
 
+  test("accepts brightness variation along one same-hue rendered trace", async () => {
+    const observation = parseReferenceGraphObservation(validObservationValue(), discovery, model_interface)
+
+    await verifyReferenceGraphObservationPixels({
+      observation,
+      datasheet_path: await createPixelProofDatasheet(),
+      process_runner: new ReferenceGraphCropRunner("brightness_variant"),
+      signal: new AbortController().signal,
+    })
+  })
+
   test("rejects a connected shortcut that flattens visible oscillating extrema", async () => {
     const observation = parseReferenceGraphObservation(validObservationValue(), discovery, model_interface)
 
@@ -2418,6 +2439,8 @@ describe("independent reference-graph observation", () => {
     expect(message).toContain("calibrated points are off trace; at most")
     expect(message).toContain("Declared trace color is RGB(20, 80, 180) with tolerance 24")
     expect(message).toContain("First failing crop-local points: #0 (10, 90)")
+    expect(message).toContain("recalibrate the representative RGB or widen tolerance")
+    expect(message).toContain("Do not invent points to preserve an overly narrow color declaration")
   })
 
   test("pixel-proof feedback reports every failing eligible graph in one correction", async () => {
@@ -2586,7 +2609,7 @@ describe("independent reference-graph observation", () => {
     sparse_trace.graphs[0]!.channels![0]!.digitized_curve.points =
       sparse_trace.graphs[0]!.channels![0]!.digitized_curve.points.slice(0, 8)
     expect(() => parseReferenceGraphObservation(sparse_trace, discovery, model_interface)).toThrow(
-      /points must contain 13 through 48/,
+      /points must contain 13 through 96/,
     )
 
     const missing_binding = validObservationValue()

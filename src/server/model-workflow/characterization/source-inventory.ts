@@ -413,6 +413,7 @@ export async function digitizeReferenceGraphs(input: {
   for (const [graph_index, found_graph] of foundObservedGraphs(immutable_found_observation).entries()) {
     signal.throwIfAborted()
     const seed_path = join(attempt_dir, `comparison-seed-${found_graph.graph_id}.json`)
+    const reference_image_path = join(attempt_dir, "evidence", "figures", `${found_graph.graph_id}.png`)
     await writeJson(seed_path, found_graph)
     const graph_observer = await runAgentArtifactStage<{
       graph: ReferenceGraphObservation["graphs"][number]
@@ -435,6 +436,7 @@ export async function digitizeReferenceGraphs(input: {
             { source: join(context.model_dir, "application-fixture-contract.json") },
             { source: time_graph_hints_path },
             { source: seed_path, destination: "model-reference-graph.json" },
+            { source: reference_image_path, destination: "reference-graph.png" },
           ],
         }),
       build_prompt: (feedback) =>

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { runDebugCli } from "@/cli/pipeline-debug"
+import { projectDebugCliStdout, runDebugCli } from "@/cli/pipeline-debug"
 import { JobStore } from "@/server/job-store"
 import { ModelRunStore } from "@/server/model-run-store"
 import {
@@ -12,7 +12,8 @@ import {
   restorePipelineTaskInputFiles,
   retainPipelineTaskInputFiles,
 } from "@/server/pipeline"
-import { clonePipelineJob } from "@/server/pipeline-local-run"
+import { clonePipelineJob, normalizePartialPipeline } from "@/server/pipeline-local-run"
+import type { PublicPipelineSnapshot, PublicPipelineStage } from "@/shared/job-types"
 import type { LocalRunSummary } from "@/shared/local-run"
 import type { PipelineTaskInputEnvelope } from "@/shared/pipeline-types"
 
@@ -128,6 +129,103 @@ test("the CLI catalog exposes every independently runnable task", async () => {
   })
 })
 
+test("Local CLI stdout is compact while retaining the complete summary path", () => {
+  const projected = projectDebugCliStdout({
+    version: 2,
+    local_run_id: "local-1",
+    execution_kind: "clone",
+    mode: "pipeline",
+    pipeline_id: "spice_generation",
+    source_job_id: "source-job",
+    target_job_id: "target-job",
+    status: "failed",
+    created_at: "2026-01-01T00:00:00.000Z",
+    completed_at: "2026-01-01T00:01:00.000Z",
+    summary_path: "/runtime/local/local-1/summary.json",
+    stage_results: {
+      find_reference_graphs: { status: "completed", output: { huge: "x".repeat(10_000) } },
+      create_comparison_graphs: {
+        status: "failed",
+        error: { code: "artifact_invalid", message: "current failure\nlarge history" },
+      },
+    },
+  })
+
+  expect(projected).toEqual({
+    version: 2,
+    local_run_id: "local-1",
+    execution_kind: "clone",
+    mode: "pipeline",
+    pipeline_id: "spice_generation",
+    task_id: undefined,
+    source_job_id: "source-job",
+    target_job_id: "target-job",
+    status: "failed",
+    created_at: "2026-01-01T00:00:00.000Z",
+    completed_at: "2026-01-01T00:01:00.000Z",
+    summary_path: "/runtime/local/local-1/summary.json",
+    completed_stages: ["find_reference_graphs"],
+    failed_stage: {
+      stage_id: "create_comparison_graphs",
+      code: "artifact_invalid",
+      message: "current failure",
+    },
+  })
+  expect(JSON.stringify(projected)).not.toContain("large history")
+  expect(JSON.stringify(projected)).not.toContain("xxxxxxxx")
+})
+
+test("in-place partial progress retains earlier completed checkpoints", () => {
+  const timestamp = "2026-08-09T00:00:00.000Z"
+  const stage = (
+    stage_id: string,
+    status: "pending" | "running" | "completed" | "skipped",
+  ): PublicPipelineStage => ({
+    stage_id,
+    status,
+    debug_ref: stage_id,
+  })
+  const baseline: PublicPipelineSnapshot = {
+    pipeline_id: "spice_generation",
+    status: "completed",
+    sequence: 1,
+    started_at: timestamp,
+    updated_at: timestamp,
+    stage_results: {
+      find_reference_graphs: stage("find_reference_graphs", "completed"),
+      create_comparison_graphs: stage("create_comparison_graphs", "completed"),
+      infer_spice_model: stage("infer_spice_model", "completed"),
+      create_simulation_tsx: stage("create_simulation_tsx", "pending"),
+    },
+  }
+  const active: PublicPipelineSnapshot = {
+    ...baseline,
+    status: "running",
+    sequence: 2,
+    stage_results: {
+      find_reference_graphs: stage("find_reference_graphs", "skipped"),
+      create_comparison_graphs: stage("create_comparison_graphs", "skipped"),
+      infer_spice_model: stage("infer_spice_model", "skipped"),
+      create_simulation_tsx: stage("create_simulation_tsx", "running"),
+    },
+  }
+
+  const normalized = normalizePartialPipeline({
+    snapshot: active,
+    baselineSnapshot: baseline,
+    mode: "from_task",
+    taskId: "create_simulation_tsx",
+    status: "running",
+  })
+
+  expect(Object.values(normalized!.stage_results).map(({ status }) => status)).toEqual([
+    "completed",
+    "completed",
+    "completed",
+    "running",
+  ])
+})
+
 test("input references and --job clone while a positional job runs in place", async () => {
   const temporaryRoot = await mkdtemp(join(tmpdir(), "pipeline-task-local-"))
   const sourceJobDir = join(temporaryRoot, ".runtime", "jobs", "local-job")
@@ -217,20 +315,34 @@ test("input references and --job clone while a positional job runs in place", as
     expect(localInput.execution_context.job_id).toBe(summary.target_job_id)
 
     const progressEvents: string[] = []
-    const sourceLocal = (await runDebugCli(
-      [
-        "local",
-        "run",
-        "local-job",
-        "--pipeline",
-        "component_generation",
-        "--task",
-        "prepare",
-        "--root",
-        temporaryRoot,
-      ],
-      { on_progress: ({ kind }) => progressEvents.push(kind) },
-    )) as LocalRunSummary
+    const unrelatedJobDir = join(temporaryRoot, ".runtime", "jobs", "unrelated-broken-job")
+    await mkdir(unrelatedJobDir, { recursive: true })
+    await writeFile(join(unrelatedJobDir, "job.json"), "not valid json\n")
+    const restoreErrors: unknown[][] = []
+    const originalConsoleError = console.error
+    console.error = (...values: unknown[]) => restoreErrors.push(values)
+    let sourceLocal: LocalRunSummary
+    try {
+      sourceLocal = (await runDebugCli(
+        [
+          "local",
+          "run",
+          "local-job",
+          "--pipeline",
+          "component_generation",
+          "--task",
+          "prepare",
+          "--root",
+          temporaryRoot,
+        ],
+        { on_progress: ({ kind }) => progressEvents.push(kind) },
+      )) as LocalRunSummary
+    } finally {
+      console.error = originalConsoleError
+    }
+    expect(restoreErrors.some((values) => JSON.stringify(values).includes("unrelated-broken-job"))).toBe(
+      false,
+    )
     expect(sourceLocal).toMatchObject({
       version: 2,
       execution_kind: "in_place",

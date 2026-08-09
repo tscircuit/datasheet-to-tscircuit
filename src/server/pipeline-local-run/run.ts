@@ -194,6 +194,7 @@ export async function executePipeline(input: {
   taskId?: string
   runDir: string
   signal?: AbortSignal
+  normalize_snapshot?: (snapshot: PublicPipelineSnapshot) => PublicPipelineSnapshot
   on_snapshot?: (snapshot: PublicPipelineSnapshot) => void
 }): Promise<PipelineRunResult<PipelineOutputMap>> {
   const processRunner = new BunProcessRunner()
@@ -234,13 +235,14 @@ export async function executePipeline(input: {
           artifact_root: input.local.jobDir,
           private_roots: [input.runDir],
         })
+        const normalized = input.normalize_snapshot?.(projected) ?? projected
         const job = input.jobStore.getJob(componentContext(input.local.context).job_id)
         if (!job) return
         input.jobStore.updateJob(job.job_id, {
-          pipeline: projected,
-          pipelines: { ...job.pipelines, component_generation: projected },
+          pipeline: normalized,
+          pipelines: { ...job.pipelines, component_generation: normalized },
         })
-        input.on_snapshot?.(projected)
+        input.on_snapshot?.(normalized)
       },
     })) as PipelineRunResult<PipelineOutputMap>
   }
@@ -276,12 +278,13 @@ export async function executePipeline(input: {
           artifact_root: input.local.jobDir,
           private_roots: [input.runDir],
         })
+        const normalized = input.normalize_snapshot?.(projected) ?? projected
         const job = input.jobStore.getJob(componentContext(input.local.context).job_id)
         if (!job) return
         input.jobStore.updateJob(job.job_id, {
-          pipelines: { ...job.pipelines, typical_application: projected },
+          pipelines: { ...job.pipelines, typical_application: normalized },
         })
-        input.on_snapshot?.(projected)
+        input.on_snapshot?.(normalized)
       },
     })) as PipelineRunResult<PipelineOutputMap>
   }
@@ -315,8 +318,9 @@ export async function executePipeline(input: {
           artifact_root: input.local.jobDir,
           private_roots: [context.model_dir, input.runDir],
         })
-        input.modelRunStore.updateModelRun(context.model_run_id, { pipeline: projected })
-        input.on_snapshot?.(projected)
+        const normalized = input.normalize_snapshot?.(projected) ?? projected
+        input.modelRunStore.updateModelRun(context.model_run_id, { pipeline: normalized })
+        input.on_snapshot?.(normalized)
       },
     })) as PipelineRunResult<PipelineOutputMap>
   }
