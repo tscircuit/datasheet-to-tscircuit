@@ -41,11 +41,12 @@ test("a fresh Local heartbeat remains running", async () => {
   const root = await mkdtemp(join(tmpdir(), "local-heartbeat-fresh-"))
   try {
     const summary = await writeRunningSummary(root, "2026-08-09T00:00:55.000Z")
-    const reconciled = await reconcileInterruptedLocalRun(
-      join(root, ".runtime", "local"),
-      summary.local_run_id,
-      { now: new Date("2026-08-09T00:01:00.000Z").valueOf(), stale_after_ms: 10_000 },
-    )
+    const reconciled = await reconcileInterruptedLocalRun({
+      local_root: join(root, ".runtime", "local"),
+      local_run_id: summary.local_run_id,
+      now: new Date("2026-08-09T00:01:00.000Z").valueOf(),
+      stale_after_ms: 10_000,
+    })
     expect(reconciled.status).toBe("running")
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -56,11 +57,12 @@ test("an expired Local heartbeat becomes a durable interrupted failure", async (
   const root = await mkdtemp(join(tmpdir(), "local-heartbeat-stale-"))
   try {
     const summary = await writeRunningSummary(root, "2026-08-09T00:00:20.000Z")
-    const reconciled = await reconcileInterruptedLocalRun(
-      join(root, ".runtime", "local"),
-      summary.local_run_id,
-      { now: new Date("2026-08-09T00:01:00.000Z").valueOf(), stale_after_ms: 10_000 },
-    )
+    const reconciled = await reconcileInterruptedLocalRun({
+      local_root: join(root, ".runtime", "local"),
+      local_run_id: summary.local_run_id,
+      now: new Date("2026-08-09T00:01:00.000Z").valueOf(),
+      stale_after_ms: 10_000,
+    })
     expect(reconciled).toMatchObject({
       status: "failed",
       completed_at: "2026-08-09T00:01:00.000Z",

@@ -289,7 +289,10 @@ export function createLocalRunApiHandler(context: LocalRunApiContext) {
       try {
         const summary = serverLaunchedRuns.has(localRunId)
           ? await readLocalRunSummary(context.local_runs_root, localRunId)
-          : await reconcileInterruptedLocalRun(context.local_runs_root, localRunId)
+          : await reconcileInterruptedLocalRun({
+              local_root: context.local_runs_root,
+              local_run_id: localRunId,
+            })
         if (summary.version === 2 && summary.target_job_id) {
           await synchronize(summary)
           const job = context.job_store.getJob(summary.target_job_id)

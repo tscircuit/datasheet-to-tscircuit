@@ -191,16 +191,17 @@ function timestamp(value: string | undefined): number | undefined {
  * terminal result. The fresh re-read closes races with an owner heartbeat that
  * landed after a caller listed the directory.
  */
-export async function reconcileInterruptedLocalRun(
-  localRoot: string,
-  localRunId: string,
-  options: { now?: number; stale_after_ms?: number } = {},
-): Promise<LocalRunSummary> {
-  const summary = await readLocalRunSummary(localRoot, localRunId)
+export async function reconcileInterruptedLocalRun(input: {
+  local_root: string
+  local_run_id: string
+  now?: number
+  stale_after_ms?: number
+}): Promise<LocalRunSummary> {
+  const summary = await readLocalRunSummary(input.local_root, input.local_run_id)
   if (summary.version !== 2 || summary.status !== "running") return summary
-  const now = options.now ?? Date.now()
+  const now = input.now ?? Date.now()
   const lastHeartbeat = timestamp(summary.heartbeat_at) ?? timestamp(summary.created_at) ?? now
-  const staleAfter = Math.max(1, options.stale_after_ms ?? LOCAL_RUN_HEARTBEAT_STALE_MS)
+  const staleAfter = Math.max(1, input.stale_after_ms ?? LOCAL_RUN_HEARTBEAT_STALE_MS)
   if (now - lastHeartbeat < staleAfter) return summary
 
   const completedAt = new Date(now).toISOString()
@@ -223,7 +224,12 @@ export async function reconcileInterruptedLocalRuns(
     summaries.map((summary) =>
       options.excluded_ids?.has(summary.local_run_id)
         ? summary
-        : reconcileInterruptedLocalRun(localRoot, summary.local_run_id, options),
+        : reconcileInterruptedLocalRun({
+            local_root: localRoot,
+            local_run_id: summary.local_run_id,
+            now: options.now,
+            stale_after_ms: options.stale_after_ms,
+          }),
     ),
   ).then((reconciled) =>
     reconciled.sort((first, second) => second.created_at.localeCompare(first.created_at)),

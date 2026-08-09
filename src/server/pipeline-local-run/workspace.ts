@@ -10,6 +10,17 @@ function isRecord(value: PipelineJsonValue): value is Readonly<Record<string, Pi
 }
 
 const COPY_BUFFER_BYTES = 64 * 1024
+const RETAINED_OBJECT_HASH_PATTERN = /^[a-f0-9]{64}$/
+
+declare const retainedObjectHashBrand: unique symbol
+type RetainedObjectHash = string & { readonly [retainedObjectHashBrand]: true }
+
+function retainedObjectHash(value: string): RetainedObjectHash {
+  if (!RETAINED_OBJECT_HASH_PATTERN.test(value)) {
+    throw new Error(`Retained input object hash is invalid: ${value}`)
+  }
+  return value as RetainedObjectHash
+}
 
 async function closeQuietly(handle: FileHandle | undefined): Promise<void> {
   await handle?.close().catch(() => undefined)
@@ -105,13 +116,14 @@ export async function retainLocalInputBundle(input: {
   const retainedInputPath = join(retainedInputDir, "input.json")
   await mkdir(retainedInputDir, { recursive: true })
   await mkdir(retainedObjectsDir, { recursive: true })
-  const objects = new Map<string, number>()
+  const objects = new Map<RetainedObjectHash, number>()
   for (const { hash, size_bytes } of input.bundle.manifest.files) {
-    const previousSize = objects.get(hash)
+    const objectHash = retainedObjectHash(hash)
+    const previousSize = objects.get(objectHash)
     if (previousSize !== undefined && previousSize !== size_bytes) {
       throw new Error(`Retained input object ${hash} has conflicting sizes`)
     }
-    objects.set(hash, size_bytes)
+    objects.set(objectHash, size_bytes)
   }
   for (const [hash, size] of objects) {
     await copyRetainedObject({

@@ -98,23 +98,43 @@ function parseDiagnosis(value: unknown, case_ids: readonly string[]): RepairDiag
   }
   if (
     record.version !== 1 ||
-    !["model", "tsx", "both"].includes(String(record.target)) ||
-    typeof record.diagnosis !== "string" ||
-    !record.diagnosis.trim() ||
-    record.diagnosis.length > 4_000 ||
-    !Array.isArray(record.planned_changes) ||
-    record.planned_changes.length === 0 ||
-    !record.planned_changes.every(
-      (entry) => typeof entry === "string" && entry.trim().length > 0 && entry.length <= 1_000,
-    ) ||
-    !Array.isArray(record.affected_case_ids) ||
-    record.affected_case_ids.length === 0 ||
-    !record.affected_case_ids.every((entry) => typeof entry === "string" && case_ids.includes(entry)) ||
-    new Set(record.affected_case_ids).size !== record.affected_case_ids.length
+    (record.target !== "model" && record.target !== "tsx" && record.target !== "both")
   ) {
     throw new Error("repair-plan.json does not satisfy the repair diagnosis contract")
   }
-  return record as unknown as RepairDiagnosis
+  if (typeof record.diagnosis !== "string" || !record.diagnosis.trim() || record.diagnosis.length > 4_000) {
+    throw new Error("repair-plan.json does not satisfy the repair diagnosis contract")
+  }
+  if (!Array.isArray(record.planned_changes) || record.planned_changes.length === 0) {
+    throw new Error("repair-plan.json does not satisfy the repair diagnosis contract")
+  }
+  const planned_changes: string[] = []
+  for (const entry of record.planned_changes) {
+    if (typeof entry !== "string" || !entry.trim() || entry.length > 1_000) {
+      throw new Error("repair-plan.json does not satisfy the repair diagnosis contract")
+    }
+    planned_changes.push(entry)
+  }
+  if (!Array.isArray(record.affected_case_ids) || record.affected_case_ids.length === 0) {
+    throw new Error("repair-plan.json does not satisfy the repair diagnosis contract")
+  }
+  const affected_case_ids: string[] = []
+  for (const entry of record.affected_case_ids) {
+    if (typeof entry !== "string" || !case_ids.includes(entry)) {
+      throw new Error("repair-plan.json does not satisfy the repair diagnosis contract")
+    }
+    affected_case_ids.push(entry)
+  }
+  if (new Set(affected_case_ids).size !== affected_case_ids.length) {
+    throw new Error("repair-plan.json does not satisfy the repair diagnosis contract")
+  }
+  return {
+    version: 1,
+    target: record.target,
+    affected_case_ids,
+    diagnosis: record.diagnosis,
+    planned_changes,
+  }
 }
 
 function repairPrompt(input: {
