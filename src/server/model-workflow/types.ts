@@ -169,7 +169,7 @@ export interface ModelPipelineContext {
   model_dir: string
   use_openai: boolean
   repair_budget_ms?: number
-  /** @deprecated Retained only for source-level test fixtures; task inputs require repair_budget_ms. */
+  /** @deprecated Retained only for source-level test fixtures. */
   max_repair_attempts?: number
   invocation_id: string
 }

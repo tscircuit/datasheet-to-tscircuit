@@ -58,20 +58,6 @@ function requiredBoolean({
   return value
 }
 
-function requiredNumber({
-  record,
-  key,
-}: {
-  record: Readonly<Record<string, PipelineJsonValue>>
-  key: string
-}): number {
-  const value = record[key]
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`Task context requires numeric ${key}`)
-  }
-  return value
-}
-
 function componentContext(record: Readonly<Record<string, PipelineJsonValue>>): ComponentPipelineContext {
   const additionalInstructions = record.additional_instructions
   return {
@@ -86,13 +72,17 @@ function componentContext(record: Readonly<Record<string, PipelineJsonValue>>): 
 }
 
 function modelContext(record: Readonly<Record<string, PipelineJsonValue>>): ModelPipelineContext {
+  const repairBudget = record.repair_budget_ms
+  if (repairBudget !== undefined && (typeof repairBudget !== "number" || !Number.isFinite(repairBudget))) {
+    throw new Error("Task context repair_budget_ms must be a finite number when provided")
+  }
   return {
     model_run_id: requiredString({ record, key: "model_run_id" }),
     job_id: requiredString({ record, key: "job_id" }),
     job_dir: requiredString({ record, key: "job_dir" }),
     model_dir: requiredString({ record, key: "model_dir" }),
     use_openai: requiredBoolean({ record, key: "use_openai" }),
-    repair_budget_ms: requiredNumber({ record, key: "repair_budget_ms" }),
+    ...(typeof repairBudget === "number" ? { repair_budget_ms: repairBudget } : {}),
     invocation_id: requiredString({ record, key: "invocation_id" }),
   }
 }

@@ -316,12 +316,19 @@ export async function createPipelineJobRun(input: {
   const executionDir = join(input.context.localRunsRoot, localRunId)
   await mkdir(input.context.localRunsRoot, { recursive: true })
   await mkdir(executionDir)
-  const inputPath = await retainLocalInputBundle({
-    bundle: reboundBundle,
-    executionDir,
-    envelope,
-  })
-  const retainedBundle = await loadPipelineTaskInputBundle(inputPath)
+  let inputPath: string
+  let retainedBundle: PipelineTaskInputBundle
+  try {
+    inputPath = await retainLocalInputBundle({
+      bundle: reboundBundle,
+      executionDir,
+      envelope,
+    })
+    retainedBundle = await loadPipelineTaskInputBundle(inputPath)
+  } catch (error) {
+    await rm(executionDir, { recursive: true, force: true }).catch(() => undefined)
+    throw error
+  }
 
   const runDir =
     envelope.pipeline_id === "spice_generation"
