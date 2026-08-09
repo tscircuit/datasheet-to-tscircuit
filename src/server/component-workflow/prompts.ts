@@ -34,18 +34,36 @@ export function evidencePrompt(input: { additional_instructions?: string; feedba
   return `Extract authoritative component evidence from datasheet.pdf.
 
 Read AGENTS.md and EVIDENCE-SCHEMA.md. Write only component-evidence.json,
-typical-application-plan.json, and files under visual-reference/. Do not edit or
-create circuit TSX.
+and files under visual-reference/. Do not search for a typical application and
+do not create circuit TSX.
 
 Use pdftotext/pdfinfo to find relevant pages. Render selected PDF pages at 200
 DPI with stable names, then inspect the pixels. Resolve one exact orderable
 part/package combination. Cite every identity, pin, orientation, and pad value.
-Trace land-pattern dimension leaders and application wires; do not infer a
-connection from a crossing without a junction. Record unresolved rather than
-guessing. The server strictly parses the artifacts and derives its own footprint
-and schematic plans. Before returning, compare both JSON files field-by-field
-against the canonical examples. On a correction attempt, edit the retained
+Trace land-pattern dimension leaders. Record unresolved rather than guessing.
+The server strictly parses the artifact and derives its own footprint and
+schematic plans. Before returning, compare component-evidence.json field-by-field
+against the canonical example. On a correction attempt, edit the retained
 candidate instead of re-extracting facts that are already supported.
+${input.feedback ? `\nThe previous artifact was rejected. Correct every item:\n${boundedFeedback(input.feedback)}\n` : ""}${userContext(input.additional_instructions)}`
+}
+
+export function applicationEvidencePrompt(input: {
+  additional_instructions?: string
+  feedback?: string
+}): string {
+  return `Extract the documented typical application from datasheet.pdf.
+
+Read AGENTS.md and APPLICATION-EVIDENCE-SCHEMA.md. Write only
+typical-application-plan.json and files under visual-reference/. Do not read or
+wait for a generated component and do not create circuit TSX.
+
+Use pdftotext/pdfinfo to locate application figures. Render selected PDF pages
+at 200 DPI and inspect the pixels. Transcribe every visible component, terminal,
+wire, and junction. Use U1 for the datasheet target, but do not infer component
+pin aliases from any component artifact. Record not_present only after searching
+the relevant sections. The server independently reviews the PDF and compares the
+two application graphs. On a correction attempt, edit the retained candidate.
 ${input.feedback ? `\nThe previous artifact was rejected. Correct every item:\n${boundedFeedback(input.feedback)}\n` : ""}${userContext(input.additional_instructions)}`
 }
 

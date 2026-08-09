@@ -26,7 +26,7 @@ export async function deriveApplicationInputBundle(input: {
 }): Promise<DerivedApplicationInputBundle> {
   await mkdir(input.localRunsRoot, { recursive: true })
   const bundleRoot = await mkdtemp(join(input.localRunsRoot, ".derived-application-input-"))
-  const inputDir = join(bundleRoot, "stages", "generate_application")
+  const inputDir = join(bundleRoot, "stages", "extract_application_evidence")
   const inputPath = join(inputDir, "input.json")
   try {
     await mkdir(inputDir, { recursive: true })
@@ -40,7 +40,7 @@ export async function deriveApplicationInputBundle(input: {
       version: 2,
       kind: "pipeline_task_input",
       pipeline_id: "typical_application",
-      task_id: "generate_application",
+      task_id: "extract_application_evidence",
       run_id: input.sourceJobId,
       execution_context: {
         job_id: input.sourceJobId,

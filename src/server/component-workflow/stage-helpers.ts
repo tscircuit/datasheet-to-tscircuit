@@ -16,6 +16,10 @@ import {
   parseTypicalApplicationPlan,
   type TypicalApplicationPlan,
 } from "./application-plan"
+import {
+  type CommittedApplicationEvidenceSnapshot,
+  readCommittedApplicationEvidenceSnapshot,
+} from "./application-evidence-commit"
 import { type CommittedEvidenceSnapshot, readCommittedEvidenceSnapshot } from "./evidence-commit"
 
 export const INITIAL_JOB_VALIDATION: JobValidation = {
@@ -67,7 +71,6 @@ export interface ApprovedComponentEvidence {
   component_evidence: ComponentEvidence
   footprint_plan: FootprintPlan
   schematic_plan: ComponentSchematicPlan
-  application_plan: TypicalApplicationPlan
 }
 
 function parseCommittedJson(snapshot: CommittedEvidenceSnapshot, relative_path: string): unknown {
@@ -90,10 +93,6 @@ export function parseApprovedEvidenceSnapshot(
     component_evidence,
     footprint_plan: createFootprintPlanFromEvidence(component_evidence),
     schematic_plan: createComponentSchematicPlan(component_evidence),
-    application_plan: parseTypicalApplicationPlan(
-      parseCommittedJson(snapshot, "typical-application-plan.json"),
-      applicationTargetIdentityFromEvidence(component_evidence),
-    ),
   }
 }
 
@@ -102,7 +101,7 @@ export interface ApprovedEvidenceBundle {
   evidence: ApprovedComponentEvidence
 }
 
-export async function readApprovedEvidenceBundle(job_dir: string): Promise<ApprovedEvidenceBundle> {
+export async function readApprovedComponentEvidenceBundle(job_dir: string): Promise<ApprovedEvidenceBundle> {
   const snapshot = await readCommittedEvidenceSnapshot(job_dir)
   if (!snapshot) {
     throw new Error("Approved evidence is unavailable because evidence-commit.json has not been published")
@@ -111,7 +110,62 @@ export async function readApprovedEvidenceBundle(job_dir: string): Promise<Appro
 }
 
 export async function readApprovedEvidence(job_dir: string): Promise<ApprovedComponentEvidence> {
-  return (await readApprovedEvidenceBundle(job_dir)).evidence
+  return (await readApprovedComponentEvidenceBundle(job_dir)).evidence
+}
+
+function parseCommittedApplicationJson(
+  snapshot: CommittedApplicationEvidenceSnapshot,
+  relative_path: string,
+): unknown {
+  const bytes = snapshot.files.get(relative_path)
+  if (!bytes) throw new Error(`Committed application evidence is missing ${relative_path}`)
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown
+  } catch (error) {
+    throw new Error(`Committed application evidence contains invalid JSON at ${relative_path}`, {
+      cause: error,
+    })
+  }
+}
+
+export interface ApprovedApplicationEvidenceBundle {
+  snapshot: CommittedApplicationEvidenceSnapshot
+  application_plan: TypicalApplicationPlan
+}
+
+export async function readApprovedApplicationEvidenceBundle(
+  job_dir: string,
+): Promise<ApprovedApplicationEvidenceBundle> {
+  const snapshot = await readCommittedApplicationEvidenceSnapshot(job_dir)
+  if (!snapshot) {
+    throw new Error(
+      "Approved application evidence is unavailable because application-evidence-commit.json has not been published",
+    )
+  }
+  return {
+    snapshot,
+    application_plan: parseTypicalApplicationPlan(
+      parseCommittedApplicationJson(snapshot, "typical-application-plan.json"),
+    ),
+  }
+}
+
+export async function readApprovedApplicationEvidence(job_dir: string): Promise<TypicalApplicationPlan> {
+  return (await readApprovedApplicationEvidenceBundle(job_dir)).application_plan
+}
+
+/** Resolve the independently extracted U1 endpoints against component evidence. */
+export async function readComponentBoundApplicationEvidence(
+  job_dir: string,
+): Promise<TypicalApplicationPlan> {
+  const [application_plan, component] = await Promise.all([
+    readApprovedApplicationEvidence(job_dir),
+    readApprovedEvidence(job_dir),
+  ])
+  return parseTypicalApplicationPlan(
+    application_plan,
+    applicationTargetIdentityFromEvidence(component.component_evidence),
+  )
 }
 
 export function updateJobValidation(

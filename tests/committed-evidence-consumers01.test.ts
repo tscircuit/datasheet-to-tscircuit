@@ -7,7 +7,10 @@ import {
   generateApplicationSource,
   generateComponentSource,
 } from "@/server/component-workflow/source-candidates"
-import { readApprovedEvidence } from "@/server/component-workflow/stage-helpers"
+import {
+  readApprovedApplicationEvidence,
+  readApprovedEvidence,
+} from "@/server/component-workflow/stage-helpers"
 import type { AgentClient } from "@/server/infrastructure/agent"
 import { createJobApiHandler } from "@/server/job-api"
 import { restoreJobDirectory } from "@/server/job-restorer/restore-job-directory"
@@ -190,7 +193,7 @@ test("application generation rejects a plan outside its committed snapshot", asy
   const job_dir = await createCommittedJob()
   const component_source_path = join(job_dir, "component.circuit.tsx")
   await Bun.write(component_source_path, 'export default () => <chip name="U1" />\n')
-  const { application_plan } = await readApprovedEvidence(job_dir)
+  const application_plan = await readApprovedApplicationEvidence(job_dir)
   let agent_called = false
   const agent_client: AgentClient = {
     async run() {
@@ -222,7 +225,7 @@ test("application generation exposes only the committed component source", async
     Bun.write(component_source_path, 'export default () => <chip name="COMMITTED" />\n'),
     Bun.write(join(job_dir, "index.circuit.tsx"), 'export default () => <chip name="MUTABLE" />\n'),
   ])
-  const { application_plan } = await readApprovedEvidence(job_dir)
+  const application_plan = await readApprovedApplicationEvidence(job_dir)
   const agent_client: AgentClient = {
     async run(input) {
       expect(await Bun.file(join(input.workspace, "component.circuit.tsx")).text()).toContain("COMMITTED")
@@ -466,7 +469,7 @@ test("job restoration remains visible and reports corrupt committed evidence", a
 
   expect(restored).toBeDefined()
   expect(restored?.evidence_available).toBe(false)
-  expect(restored?.typical_application_title).toBeUndefined()
+  expect(restored?.typical_application_title).toBe("Committed reference application")
   expect(restored?.has_errors).toBe(true)
   expect(restored?.warnings).toContainEqual(
     expect.stringContaining("Committed evidence failed integrity validation"),

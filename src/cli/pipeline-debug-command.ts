@@ -222,7 +222,7 @@ async function runLocalJob({
     !retainedTask &&
     mode === "pipeline" &&
     registeredPipelineId === "typical_application" &&
-    taskId === "generate_application"
+    taskId === "extract_application_evidence"
       ? await deriveApplicationInputBundle({
           sourceJobId,
           sourceJobDir: jobDir,

@@ -135,7 +135,11 @@ function isTargetApplicationComponent(
   // Family and orderable identities are separate evidence fields. Never infer
   // their boundary from a shared string prefix or a package-code suffix.
   if (target.has_distinct_ordering_code) {
-    if (manufacturer_part_number && manufacturer_part_number !== target.normalized_selected_part_number) {
+    if (
+      manufacturer_part_number &&
+      manufacturer_part_number !== target.normalized_part_number &&
+      manufacturer_part_number !== target.normalized_selected_part_number
+    ) {
       return false
     }
     if (
@@ -232,7 +236,7 @@ function canonicalizeTypicalApplicationPlan(
     if (target_count !== 1 || !target_component) {
       const identity_hint = target
         ? `; application value must identify family ${JSON.stringify(target.part_number)}` +
-          ` and manufacturer_part_number, when present, must equal selected ordering identity ${JSON.stringify(target.selected_part_number)}`
+          ` and manufacturer_part_number, when present, must identify that family or selected ordering identity ${JSON.stringify(target.selected_part_number)}`
         : ""
       throw new Error(
         `documented typical application must resolve exactly one target component to U1${identity_hint}`,

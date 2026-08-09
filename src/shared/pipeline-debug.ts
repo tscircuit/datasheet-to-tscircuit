@@ -18,8 +18,11 @@ export const PIPELINE_DEBUG_CATALOG = Object.freeze([
   {
     pipeline_id: "typical_application" as const,
     title: "Typical application",
-    description: "Generate and validate a documented application around the accepted component.",
+    description:
+      "Extract application evidence, wait for the component when needed, then generate, validate, repair, and publish it.",
     stages: [
+      "extract_application_evidence",
+      "wait_for_component",
       "generate_application",
       "build_application",
       "validate_application",

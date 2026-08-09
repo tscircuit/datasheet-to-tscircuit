@@ -18,7 +18,6 @@ export type ComponentPipelineOutputs = {
     evidence_path: string
     part_number: string
     pin_count: number
-    application_available: boolean
   }
   generate_component: {
     source_path: string
@@ -48,6 +47,20 @@ export type ComponentPipelineOutputs = {
 }
 
 export type ApplicationPipelineOutputs = {
+  extract_application_evidence: {
+    evidence_path: string
+    application_available: boolean
+    application_title?: string
+  }
+  wait_for_component:
+    | { component_required: false }
+    | {
+        component_required: true
+        component_path: string
+        component_circuit_json_path: string
+        component_sha256: string
+        component_circuit_json_sha256: string
+      }
   generate_application:
     | { available: false }
     | {

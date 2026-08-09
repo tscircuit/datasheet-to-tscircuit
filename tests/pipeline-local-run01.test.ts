@@ -438,7 +438,7 @@ test("input references and --job clone while a positional job runs in place", as
   }
 })
 
-test("a full application clone derives its first input from a component-only job", async () => {
+test("a full application clone derives its extraction input from a component-only job", async () => {
   const temporaryRoot = await mkdtemp(join(tmpdir(), "pipeline-application-from-component-"))
   const sourceJobId = "component-only"
   const sourceJobDir = join(temporaryRoot, ".runtime", "jobs", sourceJobId)
@@ -555,10 +555,12 @@ test("a full application clone derives its first input from a component-only job
       mode: "pipeline",
       pipeline_id: "typical_application",
       source_job_id: sourceJobId,
-      status: "completed",
+      status: "failed",
       stage_results: {
-        generate_application: { status: "completed", output: { available: false } },
-        publish_application: { status: "completed", output: { application_ready: false } },
+        extract_application_evidence: {
+          status: "failed",
+          error: { code: "process_spawn_failed" },
+        },
       },
     })
     expect(summary.target_job_id).not.toBe(sourceJobId)

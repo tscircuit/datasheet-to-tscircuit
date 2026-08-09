@@ -2,6 +2,7 @@ import { constants } from "node:fs"
 import { lstat, open, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import type { Job, JobDisplayStatus } from "@/shared/job-types"
+import { readCommittedApplicationEvidenceSnapshot } from "../component-workflow/application-evidence-commit"
 import { readCommittedEvidenceSnapshot } from "../component-workflow/evidence-commit"
 import type { JobStore } from "../job-store"
 import { MODEL_PUBLICATION_FILE, readModelPublication, readVerifiedPublicationArtifact } from "../modeling"
@@ -112,27 +113,41 @@ export async function restoreJobDirectory(input: {
     )
   }
   const saved = snapshot
-  const [publication_result, evidence_result, mutable_datasheet_exists] = await Promise.all([
-    readModelPublication(input.job_dir, input.job_id).then(
-      (publication) => ({ publication, publication_integrity_error: undefined }),
-      (error: unknown) => ({
-        publication: undefined,
-        publication_integrity_error: error instanceof Error ? error.message : String(error),
-      }),
-    ),
-    readCommittedEvidenceSnapshot(input.job_dir).then(
-      (evidence_snapshot) => ({ evidence_snapshot, evidence_integrity_error: undefined }),
-      (error: unknown) => ({
-        evidence_snapshot: undefined,
-        evidence_integrity_error: error instanceof Error ? error.message : String(error),
-      }),
-    ),
-    Bun.file(join(input.job_dir, "datasheet.pdf")).exists(),
-  ])
+  const [publication_result, evidence_result, application_evidence_result, mutable_datasheet_exists] =
+    await Promise.all([
+      readModelPublication(input.job_dir, input.job_id).then(
+        (publication) => ({ publication, publication_integrity_error: undefined }),
+        (error: unknown) => ({
+          publication: undefined,
+          publication_integrity_error: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+      readCommittedEvidenceSnapshot(input.job_dir).then(
+        (evidence_snapshot) => ({ evidence_snapshot, evidence_integrity_error: undefined }),
+        (error: unknown) => ({
+          evidence_snapshot: undefined,
+          evidence_integrity_error: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+      readCommittedApplicationEvidenceSnapshot(input.job_dir).then(
+        (application_evidence_snapshot) => ({
+          application_evidence_snapshot,
+          application_evidence_integrity_error: undefined,
+        }),
+        (error: unknown) => ({
+          application_evidence_snapshot: undefined,
+          application_evidence_integrity_error: error instanceof Error ? error.message : String(error),
+        }),
+      ),
+      Bun.file(join(input.job_dir, "datasheet.pdf")).exists(),
+    ])
   const { publication } = publication_result
   let { publication_integrity_error } = publication_result
   const { evidence_snapshot, evidence_integrity_error } = evidence_result
-  if (!mutable_datasheet_exists && evidence_snapshot?.version !== 3) return undefined
+  const { application_evidence_snapshot, application_evidence_integrity_error } = application_evidence_result
+  if (!mutable_datasheet_exists && evidence_snapshot?.version !== 3 && !application_evidence_snapshot) {
+    return undefined
+  }
   const readBaseComponentSource = async (): Promise<string | undefined> => {
     const component_source = await readFile(join(input.job_dir, "component.circuit.tsx"), "utf8").catch(
       () => undefined,
@@ -187,12 +202,16 @@ export async function restoreJobDirectory(input: {
   const publication_is_usable = Boolean(publication && !publication_integrity_error)
   const evidence_is_committed = evidence_snapshot !== undefined
   let restored_application_plan: unknown
-  if (evidence_snapshot) {
-    const plan_bytes = evidence_snapshot.files.get("typical-application-plan.json")
-    if (!plan_bytes) throw new Error("Committed evidence snapshot is missing typical-application-plan.json")
+  const application_plan_bytes =
+    application_evidence_snapshot?.files.get("typical-application-plan.json") ??
+    evidence_snapshot?.files.get("typical-application-plan.json")
+  if (application_evidence_snapshot && !application_plan_bytes) {
+    throw new Error("Committed application evidence is missing typical-application-plan.json")
+  }
+  if (application_plan_bytes) {
     try {
       restored_application_plan = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(plan_bytes),
+        new TextDecoder("utf-8", { fatal: true }).decode(application_plan_bytes),
       ) as unknown
     } catch (error) {
       throw new Error("Committed typical-application-plan.json is not valid UTF-8 JSON", {
@@ -324,6 +343,7 @@ export async function restoreJobDirectory(input: {
       display_status === "failed" ||
       Boolean(publication_integrity_error) ||
       Boolean(evidence_integrity_error) ||
+      Boolean(application_evidence_integrity_error) ||
       (recover_published_component ? false : Boolean(saved?.has_errors)),
     error_message,
     warnings: [
@@ -332,6 +352,11 @@ export async function restoreJobDirectory(input: {
         : []),
       ...(evidence_integrity_error
         ? [`Committed evidence failed integrity validation and was not restored: ${evidence_integrity_error}`]
+        : []),
+      ...(application_evidence_integrity_error
+        ? [
+            `Committed application evidence failed integrity validation and was not restored: ${application_evidence_integrity_error}`,
+          ]
         : []),
       ...(publication_integrity_error
         ? [

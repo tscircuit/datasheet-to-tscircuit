@@ -14,9 +14,12 @@ import {
   getTypicalApplicationTargetComponentErrors,
 } from "../job-artifact-validator"
 import type { JobStore } from "../job-store"
+import { getApplicationTargetPinCoverageErrors } from "./application-connectivity-verification"
 import {
   type CircuitValidationRecord,
+  readApprovedApplicationEvidence,
   readApprovedEvidence,
+  readComponentBoundApplicationEvidence,
   readJson,
   updateJobValidation,
   validateGeneratedSource,
@@ -251,8 +254,8 @@ export async function validateBuiltComponent(input: {
 }
 
 export async function buildApplicationCandidate(input: CircuitBuildInput): Promise<CircuitBuildRecord> {
-  const evidence = await readApprovedEvidence(input.job_dir)
-  if (evidence.application_plan.availability === "not_present") {
+  const extracted_application_plan = await readApprovedApplicationEvidence(input.job_dir)
+  if (extracted_application_plan.availability === "not_present") {
     const record: CircuitBuildRecord = {
       version: 1,
       source_errors: [],
@@ -263,6 +266,7 @@ export async function buildApplicationCandidate(input: CircuitBuildInput): Promi
     await writeJson(join(input.job_dir, "application-build.json"), record)
     return record
   }
+  const application_plan = await readComponentBoundApplicationEvidence(input.job_dir)
   const source = await readFile(join(input.job_dir, "typical-application.circuit.tsx"), "utf8")
   const source_errors: string[] = []
   try {
@@ -281,14 +285,13 @@ export async function buildApplicationCandidate(input: CircuitBuildInput): Promi
         tsci_bin: input.tsci_bin,
         process_runner: input.process_runner,
         signal: input.signal,
-        build_args:
-          evidence.application_plan.pcb_implementation === "schematic_only" ? ["--disable-pcb"] : [],
+        build_args: application_plan.pcb_implementation === "schematic_only" ? ["--disable-pcb"] : [],
         checks:
-          evidence.application_plan.pcb_implementation === "schematic_only"
+          application_plan.pcb_implementation === "schematic_only"
             ? ["netlist"]
             : ["netlist", "placement", "routing-difficulty"],
         render: {
-          pcb: evidence.application_plan.pcb_implementation === "verified",
+          pcb: application_plan.pcb_implementation === "verified",
           schematic: true,
         },
         on_output: input.on_output,
@@ -318,8 +321,8 @@ export async function validateBuiltApplication(input: {
   job_store: JobStore
   build: CircuitBuildRecord
 }): Promise<CircuitValidationRecord> {
-  const evidence = await readApprovedEvidence(input.job_dir)
-  if (evidence.application_plan.availability === "not_present") {
+  const extracted_application_plan = await readApprovedApplicationEvidence(input.job_dir)
+  if (extracted_application_plan.availability === "not_present") {
     updateJobValidation(input.job_store, input.job_id, {
       application_build: "not_applicable",
       application_connectivity: "not_applicable",
@@ -335,16 +338,17 @@ export async function validateBuiltApplication(input: {
     await writeJson(join(input.job_dir, "application-validation.json"), record)
     return record
   }
+  const [application_plan, component_evidence] = await Promise.all([
+    readComponentBoundApplicationEvidence(input.job_dir),
+    readApprovedEvidence(input.job_dir),
+  ])
   const source = await readFile(join(input.job_dir, "typical-application.circuit.tsx"), "utf8")
   const semantic_source_errors = getTypicalApplicationSourceErrors(
     source,
-    evidence.application_plan.pcb_implementation,
-    evidence.application_plan,
+    application_plan.pcb_implementation,
+    application_plan,
   )
-  const shape_errors = applicationShapeErrors(
-    input.build.circuit_json,
-    evidence.application_plan.pcb_implementation,
-  )
+  const shape_errors = applicationShapeErrors(input.build.circuit_json, application_plan.pcb_implementation)
   const target_component_errors: string[] = []
   if (input.build.circuit_json.length > 0) {
     const validated_component = await readJson(join(input.job_dir, "component.circuit.json"))
@@ -358,8 +362,14 @@ export async function validateBuiltApplication(input: {
   }
   const connectivity_errors = [
     ...target_component_errors,
-    ...getTypicalApplicationConnectivityErrors(evidence.application_plan, input.build.circuit_json),
-    ...getTypicalApplicationComponentValueErrors(evidence.application_plan, input.build.circuit_json),
+    ...getApplicationTargetPinCoverageErrors({
+      availability: application_plan.availability,
+      connections: application_plan.connections,
+      evidence: component_evidence.component_evidence,
+      subject: "Extracted application",
+    }),
+    ...getTypicalApplicationConnectivityErrors(application_plan, input.build.circuit_json),
+    ...getTypicalApplicationComponentValueErrors(application_plan, input.build.circuit_json),
   ]
   const errors = [
     ...input.build.source_errors.map((error) => `source: ${error}`),

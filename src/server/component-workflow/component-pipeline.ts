@@ -8,6 +8,7 @@ import type {
 import { extractEvidenceStage } from "./stages/extract-evidence"
 import { buildApplicationStage } from "./stages/build-application"
 import { buildComponentStage } from "./stages/build-component"
+import { extractApplicationEvidenceStage } from "./stages/extract-application-evidence"
 import { generateApplicationStage } from "./stages/generate-application"
 import { generateComponentStage } from "./stages/generate-component"
 import { publishStage } from "./stages/publish"
@@ -16,6 +17,7 @@ import { repairApplicationStage } from "./stages/repair-application"
 import { repairComponentStage } from "./stages/repair-component"
 import { validateApplicationStage } from "./stages/validate-application"
 import { validateComponentStage } from "./stages/validate-component"
+import { waitForComponentStage } from "./stages/wait-for-component"
 
 export const COMPONENT_PIPELINE: PipelineDefinition<
   ComponentPipelineOutputs,
@@ -40,6 +42,8 @@ export const APPLICATION_PIPELINE: PipelineDefinition<
 > = Object.freeze({
   pipeline_id: "typical_application",
   stages: Object.freeze([
+    extractApplicationEvidenceStage,
+    waitForComponentStage,
     generateApplicationStage,
     buildApplicationStage,
     validateApplicationStage,

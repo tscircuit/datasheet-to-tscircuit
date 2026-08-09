@@ -409,22 +409,28 @@ test("target canonicalization rejects a wrong visible family and a wrong selecte
     manufacturer_part_number: "INA237AIDGST",
   }
   expect(() => parseTypicalApplicationPlan(wrong_orderable, target)).toThrow(
-    'manufacturer_part_number, when present, must equal selected ordering identity "INA237AIDGSR"',
+    'manufacturer_part_number, when present, must identify that family or selected ordering identity "INA237AIDGSR"',
   )
 
-  const family_as_orderable = documentedPlan()
-  family_as_orderable.components[0] = {
+  const family_only_identity = documentedPlan()
+  family_only_identity.components[0] = {
     reference: "U1",
     kind: "current_monitor",
     value: "INA237",
     manufacturer_part_number: "INA237",
   }
-  expect(() => parseTypicalApplicationPlan(family_as_orderable, target)).toThrow(
-    'manufacturer_part_number, when present, must equal selected ordering identity "INA237AIDGSR"',
-  )
+  family_only_identity.connections = [
+    { net: "VCC", pins: ["U1.VCC", "C1.1"] },
+    { net: "GND", pins: ["U1.GND", "C1.2"] },
+  ]
+  expect(parseTypicalApplicationPlan(family_only_identity, target).components[0]).toMatchObject({
+    reference: "U1",
+    value: "INA237",
+    manufacturer_part_number: "INA237AIDGSR",
+  })
 
   expect(() =>
-    parseTypicalApplicationPlan(family_as_orderable, {
+    parseTypicalApplicationPlan(family_only_identity, {
       part_number: "INA237AIDGSR",
       ordering_code: "INA237",
     }),

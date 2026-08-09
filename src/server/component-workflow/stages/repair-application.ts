@@ -5,7 +5,7 @@ import { generateApplicationSource } from "../source-candidates"
 import {
   appendJobLog,
   componentArtifact,
-  readApprovedEvidence,
+  readComponentBoundApplicationEvidence,
   readCircuitValidationRecord,
 } from "../stage-helpers"
 import { defineApplicationStage } from "./stage-factory"
@@ -28,7 +28,7 @@ export const repairApplicationStage = defineApplicationStage({
         metrics: { repair_attempts: 0 },
       }
     }
-    const { application_plan } = await readApprovedEvidence(context.job_dir)
+    const application_plan = await readComponentBoundApplicationEvidence(context.job_dir)
     const max_repairs = 2
     for (let repair_attempt = 1; repair_attempt <= max_repairs; repair_attempt += 1) {
       await generateApplicationSource({

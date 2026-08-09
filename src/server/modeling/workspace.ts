@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseComponentEvidence } from "../component-evidence"
+import { readCommittedApplicationEvidenceSnapshot } from "../component-workflow/application-evidence-commit"
 import { readCommittedEvidenceSnapshot } from "../component-workflow/evidence-commit"
 import {
   applicationTargetIdentityFromEvidence,
@@ -49,10 +50,18 @@ export async function prepareReferenceGraphInputs(input: {
   interface_path: string
   application_fixture_path: string
 }> {
-  const evidence_snapshot = await readCommittedEvidenceSnapshot(input.job_dir)
+  const [evidence_snapshot, application_evidence_snapshot] = await Promise.all([
+    readCommittedEvidenceSnapshot(input.job_dir),
+    readCommittedApplicationEvidenceSnapshot(input.job_dir),
+  ])
   if (!evidence_snapshot) {
     throw new Error(
       "Model workspace requires approved evidence, but evidence-commit.json has not been published",
+    )
+  }
+  if (!application_evidence_snapshot) {
+    throw new Error(
+      "Model workspace requires approved application evidence, but application-evidence-commit.json has not been published",
     )
   }
   if (evidence_snapshot.version === 1) {
@@ -61,7 +70,7 @@ export async function prepareReferenceGraphInputs(input: {
     )
   }
   const evidence_bytes = evidence_snapshot.files.get("component-evidence.json")
-  const application_plan_bytes = evidence_snapshot.files.get("typical-application-plan.json")
+  const application_plan_bytes = application_evidence_snapshot.files.get("typical-application-plan.json")
   if (!evidence_bytes || !application_plan_bytes) {
     throw new Error("Committed evidence snapshot is missing a required model-workspace input")
   }
@@ -73,6 +82,9 @@ export async function prepareReferenceGraphInputs(input: {
   }
   const evidence = parseComponentEvidence(evidence_value)
   const datasheet_bytes = evidence_snapshot.source_pdf
+  if (sha256Bytes(datasheet_bytes) !== sha256Bytes(application_evidence_snapshot.source_pdf)) {
+    throw new Error("Component and application evidence were extracted from different datasheet bytes")
+  }
   let application_plan_value: unknown
   try {
     application_plan_value = JSON.parse(
