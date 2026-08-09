@@ -41,6 +41,7 @@ import {
   verifyReferenceGraphObservationPixels,
 } from "../src/server/model-workflow/reference-graph-observation"
 import {
+  assertFoundReferenceGraphCaptions,
   assertReferenceGraphObservationVerified,
   findReferenceGraphs,
   findPriorReferenceObservationCandidates,
@@ -466,6 +467,47 @@ test("Find Reference Graphs rejects comparison fields and retains server-owned s
   expect(parsed.graphs[0]).not.toHaveProperty("electrical_binding")
   expect(parsed.graphs[0]).not.toHaveProperty("channels")
   expect(buildFoundReferenceGraphObserverPrompt()).toContain("exclusively to Create Comparison Graphs")
+})
+
+test("Find Reference Graphs rejects a crop that omits its own printed figure caption", async () => {
+  const value = validObservationValue()
+  delete (value.graphs[0] as Partial<(typeof value.graphs)[number]>).electrical_binding
+  delete (value.graphs[0] as Partial<(typeof value.graphs)[number]>).channels
+  const observation = parseFoundReferenceGraphObservation(value, discovery, model_interface)
+  const workspace = await mkdtemp(join(tmpdir(), "model-reference-caption-test-"))
+  temporary_directories.push(workspace)
+  const processRunnerForFigure = (figure: string): ProcessRunner => ({
+    async run(request) {
+      const output_path = request.command.at(-1)
+      if (request.command[0] !== "pdftotext" || !output_path) {
+        throw new Error(`Unexpected caption fixture command: ${request.command.join(" ")}`)
+      }
+      await Bun.write(
+        output_path,
+        `<word xMin="40" yMin="80" xMax="58" yMax="90">Figure</word>\n` +
+          `<word xMin="60" yMin="80" xMax="80" yMax="90">${figure}</word>\n`,
+      )
+      return { exit_code: 0, duration_ms: 1, output_tail: "" }
+    },
+  })
+
+  await expect(
+    assertFoundReferenceGraphCaptions({
+      observation,
+      workspace,
+      process_runner: processRunnerForFigure("8-19"),
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toThrow(/own adjacent printed figure number\/caption: load_transient/)
+
+  await expect(
+    assertFoundReferenceGraphCaptions({
+      observation,
+      workspace,
+      process_runner: processRunnerForFigure("8-18"),
+      signal: new AbortController().signal,
+    }),
+  ).resolves.toBeUndefined()
 })
 
 test("cannot dismiss a source-proven public graph as fixture-ineligible", () => {
@@ -999,6 +1041,30 @@ test("source-proof correction feedback distinguishes clipped scope controls from
   expect(feedback).toContain("Find Reference Graphs must produce a new crop in a separate run")
   expect(feedback).toContain("Scale-match errors listed with a missing printed scale")
   expect(feedback).not.toContain("Change the y-axis anchor values")
+})
+
+test("comparison feedback never asks the agent to edit an immutable discovery crop", () => {
+  const observation = parseReferenceGraphObservation(validObservationValue(), discovery, model_interface)
+  const feedback = sourceProofRejectionDiagnostics(observation, {
+    version: 1,
+    source_pdf_sha256,
+    results: [
+      {
+        status: "ineligible",
+        graph_id: "load_transient",
+        code: "axis_calibration_unproven",
+        reason: "The crop omits its own caption.",
+        diagnostic: {
+          recognized_measurements: ["100 us/div"],
+          missing_proofs: ["adjacent_figure_identity"],
+        },
+      },
+    ],
+  })[0]!
+
+  expect(feedback).toContain("Do not edit the crop")
+  expect(feedback).toContain("Find Reference Graphs must produce a complete crop")
+  expect(feedback).not.toContain("extend only the bottom or right crop edge")
 })
 
 test("source-proof correction feedback uses the exact server-computed axis span", () => {

@@ -80,6 +80,15 @@ function latestLocalRunPerJob(
   })
 }
 
+async function hasAvailableTargetJob(
+  summary: Awaited<ReturnType<typeof readLocalRunSummary>>,
+  jobsRoot: string,
+): Promise<boolean> {
+  if (summary.version !== 2 || !summary.target_job_id) return false
+  const metadata = await lstat(join(jobsRoot, summary.target_job_id)).catch(() => undefined)
+  return Boolean(metadata?.isDirectory() && !metadata.isSymbolicLink())
+}
+
 function snapshotForPipeline(input: {
   pipelineId: RegisteredPipelineId
   jobId: string
@@ -202,6 +211,9 @@ async function synchronizeCompletedCliRun(
     log_writer: async () => undefined,
   })
   const targetJobDir = join(context.jobs_root, summary.target_job_id)
+  // A completed Local record can outlive a job that the user deliberately
+  // deleted. That is ordinary lifecycle cleanup, not a checkpoint failure.
+  if (!(await hasAvailableTargetJob(summary, context.jobs_root))) return
   await restorePersistedJob({
     job_id: summary.target_job_id,
     job_dir: targetJobDir,
@@ -254,11 +266,13 @@ export function createLocalRunApiHandler(context: LocalRunApiContext) {
     const requestUrl = new URL(request.url)
 
     if (requestUrl.pathname === "/api/local-runs" && request.method === "GET") {
-      const local_runs = latestLocalRunPerJob(
-        await reconcileInterruptedLocalRuns(context.local_runs_root, {
-          excluded_ids: serverLaunchedRuns,
-        }),
+      const reconciled = await reconcileInterruptedLocalRuns(context.local_runs_root, {
+        excluded_ids: serverLaunchedRuns,
+      })
+      const availability = await Promise.all(
+        reconciled.map((summary) => hasAvailableTargetJob(summary, context.jobs_root)),
       )
+      const local_runs = latestLocalRunPerJob(reconciled.filter((_, index) => availability[index]))
       for (const summary of [...local_runs].reverse()) {
         void synchronize(summary).catch((error) => {
           console.error("[local-run] checkpoint_refresh_failed", {

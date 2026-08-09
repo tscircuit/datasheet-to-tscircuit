@@ -758,7 +758,7 @@ testWithProductionSimulation(
         ({ command, command_label }) =>
           command[0] === "pdftotext" && command_label.startsWith("Extract canonical figure geometry"),
       ),
-    ).toHaveLength(2)
+    ).toHaveLength(3)
     expect(
       process_runner.calls.filter(
         ({ command, command_label }) =>

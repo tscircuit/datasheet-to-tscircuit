@@ -241,6 +241,51 @@ test("an already-running server imports a regular job created by a separate CLI 
   }
 })
 
+test("Local records whose target job was deleted are omitted without checkpoint refresh", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "datasheet-local-deleted-target-"))
+  try {
+    const inputPath = await createPrepareInput(rootDir)
+    const cliRun = (await runDebugCli([
+      "task",
+      "run",
+      "--input",
+      inputPath,
+      "--root",
+      rootDir,
+    ])) as LocalRunSummary
+    if (!cliRun.target_job_id) throw new Error("Expected the CLI run to create a target job")
+    await rm(join(rootDir, ".runtime", "jobs", cliRun.target_job_id), {
+      recursive: true,
+      force: true,
+    })
+
+    const jobStore = new JobStore()
+    const modelRunStore = new ModelRunStore()
+    await restorePersistedJobs({
+      jobs_root: join(rootDir, ".runtime", "jobs"),
+      job_store: jobStore,
+      model_run_store: modelRunStore,
+    })
+    const handler = createLocalRunApiHandler({
+      root_dir: rootDir,
+      jobs_root: join(rootDir, ".runtime", "jobs"),
+      local_runs_root: join(rootDir, ".runtime", "local"),
+      job_store: jobStore,
+      model_run_store: modelRunStore,
+      agent_bin: join(rootDir, "node_modules", ".bin", "tsci-agent"),
+      tsci_bin: join(rootDir, "node_modules", ".bin", "tsci"),
+    })
+
+    const listResponse = await handleResponse(handler, new Request("http://localhost/api/local-runs"))
+    expect(listResponse.ok).toBe(true)
+    expect((await listResponse.json()) as { local_runs: LocalRunSummary[] }).toEqual({
+      local_runs: [],
+    })
+  } finally {
+    await rm(rootDir, { recursive: true, force: true })
+  }
+})
+
 test("the server reconciles an abandoned CLI execution instead of showing it as running forever", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "datasheet-local-interrupted-"))
   try {
