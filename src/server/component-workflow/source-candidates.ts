@@ -134,6 +134,7 @@ export async function generateComponentSource(input: {
 
 export async function generateApplicationSource(input: {
   job_dir: string
+  component_source_path: string
   plan: TypicalApplicationPlan
   signal: AbortSignal
   use_openai: boolean
@@ -158,14 +159,13 @@ export async function generateApplicationSource(input: {
       createSourceWorkspace({
         prefix: "application-source",
         files: [
-          ...PROJECT_FILES,
-          "index.circuit.tsx",
-          "component.circuit.tsx",
-          "typical-application.circuit.tsx",
-        ].map((file_name) => ({
-          source: join(input.job_dir, file_name),
-          required: file_name !== "typical-application.circuit.tsx",
-        })),
+          ...PROJECT_FILES.map((file_name) => ({ source: join(input.job_dir, file_name) })),
+          { source: input.component_source_path },
+          {
+            source: join(input.job_dir, "typical-application.circuit.tsx"),
+            required: false,
+          },
+        ],
         evidence_snapshot: snapshot,
         instructions: APPLICATION_SOURCE_STAGE_INSTRUCTIONS,
       }),

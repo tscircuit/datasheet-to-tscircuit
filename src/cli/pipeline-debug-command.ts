@@ -11,6 +11,7 @@ import { loadPipelineTaskInputBundle } from "../server/pipeline"
 import {
   clonePipelineJob,
   createPipelineJobRun,
+  deriveApplicationInputBundle,
   type LocalRunProgressEvent,
   validateLocalInput,
 } from "../server/pipeline-local-run"
@@ -215,13 +216,23 @@ async function runLocalJob({
     modelRunStore: state.modelRunStore,
   })
   const retainedTask = snapshot?.stage_results[taskId]
-  if (!retainedTask) {
+  const sourceJob = state.jobStore.getJob(sourceJobId)
+  if (!sourceJob) throw new Error(`Job ${sourceJobId} was not found`)
+  const derivedInput =
+    !retainedTask &&
+    mode === "pipeline" &&
+    registeredPipelineId === "typical_application" &&
+    taskId === "generate_application"
+      ? await deriveApplicationInputBundle({
+          sourceJobId,
+          sourceJobDir: jobDir,
+          localRunsRoot: join(rootDir, ".runtime", "local"),
+          useOpenai: sourceJob.use_openai ?? false,
+          additionalInstructions: state.jobStore.getJobRetrySource(sourceJobId)?.additional_instructions,
+        })
+      : undefined
+  if (!retainedTask && !derivedInput) {
     throw new Error(`Job ${sourceJobId} has no retained input for ${pipelineId}/${taskId}`)
-  }
-  const inputPath = await resolveInputPath({ jobDir, debugRef: retainedTask.debug_ref })
-  let bundle = await loadPipelineTaskInputBundle(inputPath)
-  if (bundle.envelope.pipeline_id !== registeredPipelineId || bundle.envelope.task_id !== taskId) {
-    throw new Error("Retained task input identity does not match the requested task")
   }
   const executionContext = {
     rootDir,
@@ -230,42 +241,57 @@ async function runLocalJob({
     jobStore: state.jobStore,
     modelRunStore: state.modelRunStore,
   }
-  let executionTargetJobId = sourceJobId
-  let executionKind: "in_place" | "clone" = "in_place"
-  if (referencedJobId) {
-    const clone = await clonePipelineJob({
-      context: executionContext,
-      sourceJobId,
-      bundle,
-    })
-    executionTargetJobId = clone.jobId
-    bundle = clone.bundle
-    executionKind = "clone"
-  }
-  if (repairMinutes !== undefined) {
-    bundle = {
-      ...bundle,
-      envelope: {
-        ...bundle.envelope,
-        execution_context: {
-          ...bundle.envelope.execution_context,
-          repair_budget_ms: Math.round(repairMinutes * 60_000),
-        },
-      },
+  try {
+    let bundle
+    if (retainedTask) {
+      const inputPath = await resolveInputPath({ jobDir, debugRef: retainedTask.debug_ref })
+      bundle = await loadPipelineTaskInputBundle(inputPath)
+    } else {
+      if (!derivedInput) throw new Error("Application input derivation did not produce a bundle")
+      bundle = derivedInput.bundle
     }
+    if (bundle.envelope.pipeline_id !== registeredPipelineId || bundle.envelope.task_id !== taskId) {
+      throw new Error("Retained task input identity does not match the requested task")
+    }
+    let executionTargetJobId = sourceJobId
+    let executionKind: "in_place" | "clone" = "in_place"
+    if (referencedJobId) {
+      const clone = await clonePipelineJob({
+        context: executionContext,
+        sourceJobId,
+        bundle,
+      })
+      executionTargetJobId = clone.jobId
+      bundle = clone.bundle
+      executionKind = "clone"
+    }
+    if (repairMinutes !== undefined) {
+      bundle = {
+        ...bundle,
+        envelope: {
+          ...bundle.envelope,
+          execution_context: {
+            ...bundle.envelope.execution_context,
+            repair_budget_ms: Math.round(repairMinutes * 60_000),
+          },
+        },
+      }
+    }
+    const prepared = await createPipelineJobRun({
+      context: executionContext,
+      bundle,
+      targetJobId: executionTargetJobId,
+      sourceJobId,
+      executionKind,
+      mode,
+      taskId: mode === "pipeline" ? undefined : taskId,
+      signal: options.signal,
+      on_progress: options.on_progress,
+    })
+    return prepared.execute()
+  } finally {
+    await derivedInput?.cleanup()
   }
-  const prepared = await createPipelineJobRun({
-    context: executionContext,
-    bundle,
-    targetJobId: executionTargetJobId,
-    sourceJobId,
-    executionKind,
-    mode,
-    taskId: mode === "pipeline" ? undefined : taskId,
-    signal: options.signal,
-    on_progress: options.on_progress,
-  })
-  return prepared.execute()
 }
 
 async function runReferencedInput(input: {

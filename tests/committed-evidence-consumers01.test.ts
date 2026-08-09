@@ -188,6 +188,8 @@ test("component correction attempts reuse one committed in-memory evidence snaps
 
 test("application generation rejects a plan outside its committed snapshot", async () => {
   const job_dir = await createCommittedJob()
+  const component_source_path = join(job_dir, "component.circuit.tsx")
+  await Bun.write(component_source_path, 'export default () => <chip name="U1" />\n')
   const { application_plan } = await readApprovedEvidence(job_dir)
   let agent_called = false
   const agent_client: AgentClient = {
@@ -200,6 +202,7 @@ test("application generation rejects a plan outside its committed snapshot", asy
   await expect(
     generateApplicationSource({
       job_dir,
+      component_source_path,
       plan: { ...application_plan, title: "Stale caller plan" },
       signal: new AbortController().signal,
       use_openai: false,
@@ -209,6 +212,43 @@ test("application generation rejects a plan outside its committed snapshot", asy
     }),
   ).rejects.toThrow("Application source plan does not match the committed evidence snapshot")
   expect(agent_called).toBe(false)
+})
+
+test("application generation exposes only the committed component source", async () => {
+  const job_dir = await createCommittedJob()
+  await writeProjectFiles(job_dir)
+  const component_source_path = join(job_dir, "component.circuit.tsx")
+  await Promise.all([
+    Bun.write(component_source_path, 'export default () => <chip name="COMMITTED" />\n'),
+    Bun.write(join(job_dir, "index.circuit.tsx"), 'export default () => <chip name="MUTABLE" />\n'),
+  ])
+  const { application_plan } = await readApprovedEvidence(job_dir)
+  const agent_client: AgentClient = {
+    async run(input) {
+      expect(await Bun.file(join(input.workspace, "component.circuit.tsx")).text()).toContain("COMMITTED")
+      expect(await Bun.file(join(input.workspace, "index.circuit.tsx")).exists()).toBe(false)
+      await Bun.write(
+        join(input.workspace, "typical-application.circuit.tsx"),
+        'import Component from "./component.circuit"\nexport default () => <Component name="U1" />\n',
+      )
+      return { attempts: 1, duration_ms: 1, output_tail: "" }
+    },
+  }
+
+  await generateApplicationSource({
+    job_dir,
+    component_source_path,
+    plan: application_plan,
+    signal: new AbortController().signal,
+    use_openai: false,
+    agent_client,
+    debug_dir: join(job_dir, "debug", "application-source"),
+    on_output() {},
+  })
+
+  expect(await Bun.file(join(job_dir, "typical-application.circuit.tsx")).text()).toContain(
+    "./component.circuit",
+  )
 })
 
 test("reference graph inputs materialize committed evidence and fail closed on tampering", async () => {

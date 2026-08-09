@@ -42,7 +42,14 @@ import {
   verifyFootprintGeometry,
 } from "../footprint-geometry-verification"
 import { evidencePrompt } from "../prompts"
-import { appendJobLog, componentArtifact, updateJobValidation } from "../stage-helpers"
+import { collectJobProvenance } from "../provenance"
+import {
+  appendJobLog,
+  componentArtifact,
+  INITIAL_JOB_VALIDATION,
+  updateJobValidation,
+  writeJson,
+} from "../stage-helpers"
 import { EVIDENCE_STAGE_INSTRUCTIONS } from "../stage-instructions"
 import { defineComponentStage } from "./stage-factory"
 
@@ -79,8 +86,30 @@ function applicationObservationFingerprint(input: { manifest: EvidenceImageManif
 
 export const extractEvidenceStage = defineComponentStage({
   id: "extract_evidence",
-  depends_on: ["prepare"],
+  depends_on: [],
   async execute({ context, services, signal, debug_dir }) {
+    const provenance = await collectJobProvenance({
+      job_dir: context.job_dir,
+      additional_instructions: context.additional_instructions,
+    })
+    const provenance_path = join(context.job_dir, "provenance.json")
+    await writeJson(provenance_path, provenance)
+    services.job_store.updateJob(context.job_id, {
+      display_status: "agent_running",
+      validation: INITIAL_JOB_VALIDATION,
+      provenance,
+      is_complete: false,
+      has_errors: false,
+      error_message: undefined,
+    })
+    await appendJobLog(
+      services.job_store,
+      context.job_id,
+      "system",
+      `Starting evidence extraction for job ${context.job_id}, invocation ${context.invocation_id}, ` +
+        `source ${provenance.source_commit}, workflow ${provenance.workflow_source_sha256}, ` +
+        `evidence contract ${provenance.evidence_contract_sha256}.\n`,
+    )
     const extension = join(import.meta.dir, "../../infrastructure/agent/image-read-extension.ts")
     let attempt: AgentArtifactAttempt<ExtractedEvidence>
     let committed_evidence_dir: string | undefined
@@ -408,6 +437,18 @@ export const extractEvidenceStage = defineComponentStage({
         application_available: attempt.value.application_plan.availability === "documented",
       },
       artifacts: [
+        await componentArtifact({
+          id: "datasheet",
+          path: join(context.job_dir, "datasheet.pdf"),
+          media_type: "application/pdf",
+          role: "source",
+        }),
+        await componentArtifact({
+          id: "component_provenance",
+          path: provenance_path,
+          media_type: "application/json",
+          role: "provenance",
+        }),
         await componentArtifact({
           id: "component_evidence",
           path: evidence_path,

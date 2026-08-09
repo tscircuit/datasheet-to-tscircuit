@@ -150,7 +150,7 @@ const component_source = `export default function Generic2() {
 }
 `
 
-const application_source = `import Generic2 from "./index.circuit"
+const application_source = `import Generic2 from "./component.circuit"
 
 export default function InputBypass() {
   return (
@@ -469,22 +469,23 @@ test("COMPONENT_PIPELINE publishes a validated documented application end to end
   const pipeline = job?.pipeline
   expect(pipeline).toBeDefined()
   expect(Object.keys(pipeline?.stage_results ?? {})).toEqual([
-    "prepare",
     "extract_evidence",
     "generate_component",
+    "build_component",
     "validate_component",
     "repair_component",
+    "publish_component",
   ])
   expect(Object.values(pipeline?.stage_results ?? {}).map(({ status }) => status)).toEqual(
-    Array(5).fill("completed"),
+    Array(6).fill("completed"),
   )
   const application_pipeline = job?.pipelines?.typical_application
   expect(Object.keys(application_pipeline?.stage_results ?? {})).toEqual([
-    "prepare_application",
     "generate_application",
+    "build_application",
     "validate_application",
     "repair_application",
-    "publish",
+    "publish_application",
   ])
   expect(Object.values(application_pipeline?.stage_results ?? {}).map(({ status }) => status)).toEqual(
     Array(5).fill("completed"),
@@ -884,8 +885,8 @@ test("component workflow preserves missing-tsci failures and never invokes sourc
     has_errors: true,
     pipeline: { status: "failed" },
   })
-  expect(job?.error_message).toContain("[validate_component/process_spawn_failed]")
-  expect(job?.pipeline?.stage_results.validate_component).toMatchObject({
+  expect(job?.error_message).toContain("[build_component/process_spawn_failed]")
+  expect(job?.pipeline?.stage_results.build_component).toMatchObject({
     status: "failed",
     error: { code: "process_spawn_failed", operation: "run_external_process" },
   })

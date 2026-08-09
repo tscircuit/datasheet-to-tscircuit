@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import type { AnyCircuitElement } from "circuit-json"
 import type { JobValidation } from "@/shared/job-types"
+import { isCircuitElementArray } from "../component-circuit-json"
 import {
   type ComponentEvidence,
   createFootprintPlanFromEvidence,
@@ -134,6 +135,32 @@ export interface CircuitValidationRecord {
   circuit_json: AnyCircuitElement[]
 }
 
+export async function readCircuitValidationRecord(path: string): Promise<CircuitValidationRecord> {
+  const value = await readJson(path)
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    !("version" in value) ||
+    value.version !== 1 ||
+    !("passed" in value) ||
+    typeof value.passed !== "boolean" ||
+    !("errors" in value) ||
+    !Array.isArray(value.errors) ||
+    !value.errors.every((entry) => typeof entry === "string") ||
+    !("circuit_json" in value) ||
+    !isCircuitElementArray(value.circuit_json)
+  ) {
+    throw new Error(`Circuit validation record is invalid: ${path}`)
+  }
+  return {
+    version: 1,
+    passed: value.passed,
+    errors: [...value.errors],
+    circuit_json: value.circuit_json,
+  }
+}
+
 export function validateGeneratedSource(source: string, kind: "component" | "application"): void {
   if (!/\bexport\s+default\b/.test(source)) {
     throw new Error(`${kind} source must contain a default export`)
@@ -141,7 +168,7 @@ export function validateGeneratedSource(source: string, kind: "component" | "app
   if (/placementDrcChecksDisabled|routingDisabled|ignore-placement-drc/i.test(source)) {
     throw new Error(`${kind} source disables a required server validation`)
   }
-  if (kind === "application" && !/\bfrom\s*["']\.\/index\.circuit(?:\.tsx)?["']/.test(source)) {
-    throw new Error("application source must import ./index.circuit")
+  if (kind === "application" && !/\bfrom\s*["']\.\/component\.circuit(?:\.tsx)?["']/.test(source)) {
+    throw new Error("application source must import ./component.circuit")
   }
 }

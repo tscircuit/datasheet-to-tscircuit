@@ -260,8 +260,11 @@ export async function restoreJobDirectory(input: {
   }
   const interrupted = !saved_status || ACTIVE_JOB_STATUSES.has(saved_status)
   const published_pipeline_completed = Boolean(
-    (restored_pipelines.typical_application?.status === "completed" &&
-      restored_pipelines.typical_application.stage_results.publish?.status === "completed") ||
+    (restored_pipelines.component_generation?.pipeline_id === "component_generation" &&
+      restored_pipelines.component_generation.status === "completed" &&
+      restored_pipelines.component_generation.stage_results.publish_component?.status === "completed") ||
+      (restored_pipelines.typical_application?.status === "completed" &&
+        restored_pipelines.typical_application.stage_results.publish_application?.status === "completed") ||
       (restored_pipeline?.pipeline_id === "datasheet_component" &&
         restored_pipeline.status === "completed" &&
         restored_pipeline.stage_results.publish?.status === "completed"),

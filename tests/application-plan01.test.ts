@@ -73,6 +73,16 @@ test("documented application plans require a mode and canonicalize the target co
   )
 })
 
+test("application prompts bind target identity and executable passive spelling", () => {
+  const input = documentedPlan()
+  requiredItem(input.components, 1).value = "10 µF"
+  const prompt = applicationPrompt({ plan: parseTypicalApplicationPlan(input, "LM393P") })
+
+  expect(prompt).toContain('literal name="U1"')
+  expect(prompt).toContain("exactly one <board> root")
+  expect(prompt).toContain('- C1: capacitance="10uF" (documented as "10 µF")')
+})
+
 test("verified PCB plans require sourced ordering and footprint facts for every external part", () => {
   expect(() => parseTypicalApplicationPlan(documentedPlan("verified"), "LM393P")).toThrow(
     "verified PCB component C1 must include",

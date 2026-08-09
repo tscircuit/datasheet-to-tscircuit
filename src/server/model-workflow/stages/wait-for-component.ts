@@ -41,7 +41,7 @@ function inspectComponentReadiness(input: { job_id: string; job_store: JobStore 
   if (component_pipeline?.status === "completed") {
     const committed =
       component_pipeline.pipeline_id === "component_generation"
-        ? component_pipeline.stage_results.repair_component?.status === "completed"
+        ? component_pipeline.stage_results.publish_component?.status === "completed"
         : component_pipeline.stage_results.publish?.status === "completed"
     return !job.has_errors && job.component_ready && committed ? "ready" : "failed"
   }
