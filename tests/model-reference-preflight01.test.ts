@@ -113,25 +113,60 @@ function pngChunk(type: string, data = new Uint8Array()): Uint8Array {
   return chunk
 }
 
+function setDeterministicGridPixel({
+  scanlines,
+  rowBytes,
+  x,
+  y,
+}: {
+  scanlines: Buffer
+  rowBytes: number
+  x: number
+  y: number
+}): void {
+  const offset = y * (rowBytes + 1) + 1 + x * 3
+  scanlines[offset] = 180
+  scanlines[offset + 1] = 180
+  scanlines[offset + 2] = 180
+}
+
+function appendDeterministicTesseractWord({
+  rows,
+  block,
+  line,
+  index,
+  left,
+  top,
+  text,
+}: {
+  rows: string[]
+  block: number
+  line: number
+  index: number
+  left: number
+  top: number
+  text: string
+}): void {
+  rows.push(`5\t1\t${block}\t1\t${line}\t${index}\t${left}\t${top}\t30\t30\t95\t${text}`)
+}
+
 function deterministicGridPng(width: number, height: number): Uint8Array {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width, 0)
   header.writeUInt32BE(height, 4)
   header.set([8, 2, 0, 0, 0], 8)
-  const row_bytes = width * 3
-  const scanlines = Buffer.alloc((row_bytes + 1) * height, 255)
-  for (let y = 0; y < height; y += 1) scanlines[y * (row_bytes + 1)] = 0
-  const setPixel = (x: number, y: number) => {
-    const offset = y * (row_bytes + 1) + 1 + x * 3
-    scanlines[offset] = 180
-    scanlines[offset + 1] = 180
-    scanlines[offset + 2] = 180
-  }
+  const rowBytes = width * 3
+  const scanlines = Buffer.alloc((rowBytes + 1) * height, 255)
+  for (let y = 0; y < height; y += 1) scanlines[y * (rowBytes + 1)] = 0
   for (const x of [150, 300, 450, 600, 750, 810, 830, 842, 855, 870]) {
-    for (let y = 0; y < height; y += 1) setPixel(x, y)
+    for (let y = 0; y < height; y += 1) {
+      setDeterministicGridPixel({ scanlines, rowBytes, x, y })
+    }
   }
   for (const y of [120, 240, 360, 480, 600]) {
-    for (let x = 0; x < width; x += 1) setPixel(x, y)
+    for (let x = 0; x < width; x += 1) {
+      setDeterministicGridPixel({ scanlines, rowBytes, x, y })
+    }
   }
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
@@ -145,10 +180,28 @@ function deterministicTesseractTsv(): string {
   const rows = [
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
   ]
-  const word = (block: number, line: number, index: number, left: number, top: number, text: string) =>
-    rows.push(`5\t1\t${block}\t1\t${line}\t${index}\t${left}\t${top}\t30\t30\t95\t${text}`)
-  ;[0, 1, 2, 3, 4].forEach((value, index) => word(1, 1, index + 1, 135 + index * 150, 615, `${value}s`))
-  ;[0, 1, 2, 3, 4].forEach((value, index) => word(2, index + 1, 1, 15, 585 - index * 120, `${value}V`))
+  ;[0, 1, 2, 3, 4].forEach((seconds, index) =>
+    appendDeterministicTesseractWord({
+      rows,
+      block: 1,
+      line: 1,
+      index: index + 1,
+      left: 135 + index * 150,
+      top: 615,
+      text: `${seconds}s`,
+    }),
+  )
+  ;[0, 1, 2, 3, 4].forEach((volts, index) =>
+    appendDeterministicTesseractWord({
+      rows,
+      block: 2,
+      line: index + 1,
+      index: 1,
+      left: 15,
+      top: 585 - index * 120,
+      text: `${volts}V`,
+    }),
+  )
   return `${rows.join("\n")}\n`
 }
 

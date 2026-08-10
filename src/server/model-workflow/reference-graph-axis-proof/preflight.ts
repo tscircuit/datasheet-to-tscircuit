@@ -42,15 +42,19 @@ export interface ReferenceGraphImmutableSourceAnalysis {
   full_words: TesseractWord[]
 }
 
-function uniqueSortedNumbers(values: readonly number[]): number[] {
-  return [...new Set(values.filter(Number.isFinite))].sort((left, right) => left - right)
+function uniqueSortedNumbers(numbers: readonly number[]): number[] {
+  return [...new Set(numbers.filter(Number.isFinite))].sort((left, right) => left - right)
 }
 
-function recommendedGridAnchorPixels(
-  lines: readonly number[],
-  spacing: number | undefined,
-  axis: "x" | "y",
-): { minimum_value_pixel: number; maximum_value_pixel: number } | undefined {
+function recommendedGridAnchorPixels({
+  lines,
+  spacing,
+  axis,
+}: {
+  lines: readonly number[]
+  spacing: number | undefined
+  axis: "x" | "y"
+}): { minimum_value_pixel: number; maximum_value_pixel: number } | undefined {
   if (spacing === undefined || lines.length < 2) return undefined
   const clustered: number[][] = []
   for (const line of uniqueSortedNumbers(lines)) {
@@ -252,8 +256,16 @@ export async function analyzeReferenceGraphPreflight(input: {
     const y_lines = neutralGridProfileForCrop({ decoded, axis: "y" })
     const x_spacing = dominantGridSpacing(x_lines)
     const y_spacing = dominantGridSpacing(y_lines)
-    const x_anchor_pixels = recommendedGridAnchorPixels(x_lines, x_spacing, "x")
-    const y_anchor_pixels = recommendedGridAnchorPixels(y_lines, y_spacing, "y")
+    const x_anchor_pixels = recommendedGridAnchorPixels({
+      lines: x_lines,
+      spacing: x_spacing,
+      axis: "x",
+    })
+    const y_anchor_pixels = recommendedGridAnchorPixels({
+      lines: y_lines,
+      spacing: y_spacing,
+      axis: "y",
+    })
     const panels = await ocrScopePanels({
       graph: input.graph,
       full_words,
