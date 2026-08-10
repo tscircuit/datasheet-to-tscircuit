@@ -19,6 +19,20 @@ const REQUIRED_JSON_FILES = [
 const MAX_FILE_BYTES = 32 * 1024 * 1024
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024
 
+declare const applicationEvidenceFilePathBrand: unique symbol
+export type ApplicationEvidenceFilePath = string & {
+  readonly [applicationEvidenceFilePathBrand]: true
+}
+
+export function applicationEvidenceFilePath(value: string): ApplicationEvidenceFilePath {
+  if (!value || value.includes("\\") || value.split("/").some((part) => !part || part === "..")) {
+    throw new Error(`Invalid application evidence file path: ${value}`)
+  }
+  return value as ApplicationEvidenceFilePath
+}
+
+type ApplicationEvidenceFiles = ReadonlyMap<ApplicationEvidenceFilePath, Uint8Array<ArrayBuffer>>
+
 interface FileEntry {
   sha256: string
   size_bytes: number
@@ -37,7 +51,7 @@ interface ApplicationEvidenceManifest {
 export interface CommittedApplicationEvidenceSnapshot {
   version: 1
   evidence_dir: string
-  files: ReadonlyMap<string, Uint8Array<ArrayBuffer>>
+  files: ApplicationEvidenceFiles
   source_pdf: Uint8Array<ArrayBuffer>
 }
 
@@ -80,28 +94,31 @@ async function boundedFile(path: string): Promise<Uint8Array<ArrayBuffer>> {
   return Uint8Array.from(await readFile(path))
 }
 
-async function candidatePaths(source_dir: string): Promise<string[]> {
-  const paths: string[] = [...REQUIRED_JSON_FILES]
-  const raw_manifest = JSON.parse(
+async function candidatePaths(source_dir: string): Promise<ApplicationEvidenceFilePath[]> {
+  const paths = REQUIRED_JSON_FILES.map(applicationEvidenceFilePath)
+  const raw_manifest: unknown = JSON.parse(
     await readFile(join(source_dir, "application-evidence-image-manifest.json"), "utf8"),
-  ) as unknown
+  )
   if (!isRecord(raw_manifest) || !Array.isArray(raw_manifest.pages) || !isRecord(raw_manifest.aliases)) {
     throw new Error("Application evidence image manifest is invalid")
   }
   const image_paths = raw_manifest.pages.flatMap((page) =>
-    isRecord(page) && typeof page.image === "string" ? [page.image] : [],
+    isRecord(page) && typeof page.image === "string" ? [applicationEvidenceFilePath(page.image)] : [],
   )
   const alias = raw_manifest.aliases.typical_application
-  if (isRecord(alias) && typeof alias.image === "string") image_paths.push(alias.image)
+  if (isRecord(alias) && typeof alias.image === "string") {
+    image_paths.push(applicationEvidenceFilePath(alias.image))
+  }
   paths.push(...image_paths)
   return paths.sort()
 }
 
-function parseJson(files: ReadonlyMap<string, Uint8Array>, path: string): unknown {
+function parseJson(files: ApplicationEvidenceFiles, path: ApplicationEvidenceFilePath): unknown {
   const bytes = files.get(path)
   if (!bytes) throw new Error(`Committed application evidence is missing ${path}`)
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+    return parsed
   } catch (error) {
     throw new Error(`Committed application evidence contains invalid JSON at ${path}`, { cause: error })
   }
@@ -111,18 +128,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function validateCandidate(input: { files: ReadonlyMap<string, Uint8Array>; source_pdf: Uint8Array }): void {
-  const raw_plan = parseJson(input.files, "typical-application-plan.json")
+function validateCandidate(input: { files: ApplicationEvidenceFiles; source_pdf: Uint8Array }): void {
+  const raw_plan = parseJson(input.files, applicationEvidenceFilePath("typical-application-plan.json"))
   const plan = parseTypicalApplicationPlan(raw_plan)
   if (!isDeepStrictEqual(raw_plan, plan)) {
     throw new Error("typical-application-plan.json is not canonical")
   }
-  const raw_review = parseJson(input.files, "application-connectivity-review.json")
+  const raw_review = parseJson(
+    input.files,
+    applicationEvidenceFilePath("application-connectivity-review.json"),
+  )
   const review = parseApplicationConnectivityReview(raw_review, plan)
   if (!isDeepStrictEqual(raw_review, review)) {
     throw new Error("application-connectivity-review.json is not canonical")
   }
-  const raw_verification = parseJson(input.files, "application-connectivity-verification.json")
+  const raw_verification = parseJson(
+    input.files,
+    applicationEvidenceFilePath("application-connectivity-verification.json"),
+  )
   if (!isRecord(raw_verification)) {
     throw new Error("application-connectivity-verification.json must be an object")
   }
@@ -142,15 +165,18 @@ function validateCandidate(input: { files: ReadonlyMap<string, Uint8Array>; sour
   if (!isDeepStrictEqual(deterministic_verification, compareApplicationGraphs({ plan, review }))) {
     throw new Error("application connectivity verification does not match its independent graphs")
   }
-  const image_manifest = parseJson(input.files, "application-evidence-image-manifest.json")
+  const image_manifest = parseJson(
+    input.files,
+    applicationEvidenceFilePath("application-evidence-image-manifest.json"),
+  )
   if (!isRecord(image_manifest) || image_manifest.source_pdf_sha256 !== sha256(input.source_pdf)) {
     throw new Error("Application evidence image manifest is not bound to datasheet.pdf")
   }
   if (!Array.isArray(image_manifest.pages) || !isRecord(image_manifest.aliases)) {
     throw new Error("Application evidence image manifest is invalid")
   }
-  const declared_images = new Set<string>()
-  const source_page_by_image = new Map<string, number>()
+  const declared_images = new Set<ApplicationEvidenceFilePath>()
+  const source_page_by_image = new Map<ApplicationEvidenceFilePath, number>()
   for (const page of image_manifest.pages) {
     if (
       !isRecord(page) ||
@@ -160,24 +186,26 @@ function validateCandidate(input: { files: ReadonlyMap<string, Uint8Array>; sour
     ) {
       throw new Error("Application evidence image manifest contains an invalid page")
     }
-    const bytes = input.files.get(page.image)
+    const image_path = applicationEvidenceFilePath(page.image)
+    const bytes = input.files.get(image_path)
     if (!bytes || sha256(bytes) !== page.sha256 || bytes.byteLength !== page.size_bytes) {
       throw new Error(`Application evidence image changed after rendering: ${page.image}`)
     }
-    declared_images.add(page.image)
-    source_page_by_image.set(page.image, page.page as number)
+    declared_images.add(image_path)
+    source_page_by_image.set(image_path, page.page as number)
   }
   const alias = image_manifest.aliases.typical_application
   if (plan.availability === "documented") {
     if (!isRecord(alias) || alias.image !== "visual-reference/typical-application.png") {
       throw new Error("Documented application evidence is missing its trusted image alias")
     }
-    const bytes = input.files.get(alias.image)
+    const alias_path = applicationEvidenceFilePath(alias.image)
+    const bytes = input.files.get(alias_path)
     if (!bytes || sha256(bytes) !== alias.sha256) {
       throw new Error("Typical-application image alias changed after rendering")
     }
-    declared_images.add(alias.image)
-    if (Number.isInteger(alias.page)) source_page_by_image.set(alias.image, alias.page as number)
+    declared_images.add(alias_path)
+    if (Number.isInteger(alias.page)) source_page_by_image.set(alias_path, alias.page as number)
   } else if (alias !== undefined) {
     throw new Error("Not-present application evidence must not contain an image alias")
   }
@@ -194,10 +222,11 @@ function validateCandidate(input: { files: ReadonlyMap<string, Uint8Array>; sour
   ]
   for (const source of application_sources) {
     if (!source.image) continue
-    if (!declared_images.has(source.image)) {
+    const source_image_path = applicationEvidenceFilePath(source.image)
+    if (!declared_images.has(source_image_path)) {
       throw new Error(`Application evidence cites an image outside its manifest: ${source.image}`)
     }
-    if (source_page_by_image.get(source.image) !== source.page) {
+    if (source_page_by_image.get(source_image_path) !== source.page) {
       throw new Error(
         `Application evidence page ${source.page} cites an image rendered from a different page`,
       )
@@ -206,10 +235,10 @@ function validateCandidate(input: { files: ReadonlyMap<string, Uint8Array>; sour
 }
 
 async function readCandidate(source_dir: string): Promise<{
-  files: ReadonlyMap<string, Uint8Array<ArrayBuffer>>
+  files: ApplicationEvidenceFiles
   source_pdf: Uint8Array<ArrayBuffer>
 }> {
-  const files = new Map<string, Uint8Array<ArrayBuffer>>()
+  const files = new Map<ApplicationEvidenceFilePath, Uint8Array<ArrayBuffer>>()
   let total_bytes = 0
   for (const relative_path of await candidatePaths(source_dir)) {
     const bytes = await boundedFile(safePath(source_dir, relative_path))
@@ -276,7 +305,7 @@ export async function readCommittedApplicationEvidenceSnapshot(
 ): Promise<CommittedApplicationEvidenceSnapshot | undefined> {
   const marker_path = join(job_dir, COMMIT_FILE)
   if (!(await Bun.file(marker_path).exists())) return undefined
-  const raw = JSON.parse(await readFile(marker_path, "utf8")) as unknown
+  const raw: unknown = JSON.parse(await readFile(marker_path, "utf8"))
   if (
     !isRecord(raw) ||
     raw.version !== 1 ||
@@ -288,7 +317,7 @@ export async function readCommittedApplicationEvidenceSnapshot(
     throw new Error("application-evidence-commit.json is invalid")
   }
   const evidence_dir = safePath(job_dir, raw.evidence_directory)
-  const files = new Map<string, Uint8Array<ArrayBuffer>>()
+  const files = new Map<ApplicationEvidenceFilePath, Uint8Array<ArrayBuffer>>()
   for (const [path, raw_entry] of Object.entries(raw.files)) {
     if (
       !isRecord(raw_entry) ||
@@ -297,11 +326,12 @@ export async function readCommittedApplicationEvidenceSnapshot(
     ) {
       throw new Error(`application-evidence-commit.json has an invalid entry for ${path}`)
     }
-    const bytes = await boundedFile(safePath(evidence_dir, path))
+    const evidence_path = applicationEvidenceFilePath(path)
+    const bytes = await boundedFile(safePath(evidence_dir, evidence_path))
     if (sha256(bytes) !== raw_entry.sha256 || bytes.byteLength !== raw_entry.size_bytes) {
       throw new Error(`Committed application evidence integrity check failed for ${path}`)
     }
-    files.set(path, bytes)
+    files.set(evidence_path, bytes)
   }
   const source_pdf = await boundedFile(join(evidence_dir, "datasheet.pdf"))
   if (sha256(source_pdf) !== raw.source_pdf.sha256 || source_pdf.byteLength !== raw.source_pdf.size_bytes) {

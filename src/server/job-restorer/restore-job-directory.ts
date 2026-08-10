@@ -2,7 +2,10 @@ import { constants } from "node:fs"
 import { lstat, open, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import type { Job, JobDisplayStatus } from "@/shared/job-types"
-import { readCommittedApplicationEvidenceSnapshot } from "../component-workflow/application-evidence-commit"
+import {
+  applicationEvidenceFilePath,
+  readCommittedApplicationEvidenceSnapshot,
+} from "../component-workflow/application-evidence-commit"
 import { readCommittedEvidenceSnapshot } from "../component-workflow/evidence-commit"
 import type { JobStore } from "../job-store"
 import { MODEL_PUBLICATION_FILE, readModelPublication, readVerifiedPublicationArtifact } from "../modeling"
@@ -203,7 +206,7 @@ export async function restoreJobDirectory(input: {
   const evidence_is_committed = evidence_snapshot !== undefined
   let restored_application_plan: unknown
   const application_plan_bytes =
-    application_evidence_snapshot?.files.get("typical-application-plan.json") ??
+    application_evidence_snapshot?.files.get(applicationEvidenceFilePath("typical-application-plan.json")) ??
     evidence_snapshot?.files.get("typical-application-plan.json")
   if (application_evidence_snapshot && !application_plan_bytes) {
     throw new Error("Committed application evidence is missing typical-application-plan.json")
@@ -212,7 +215,7 @@ export async function restoreJobDirectory(input: {
     try {
       restored_application_plan = JSON.parse(
         new TextDecoder("utf-8", { fatal: true }).decode(application_plan_bytes),
-      ) as unknown
+      )
     } catch (error) {
       throw new Error("Committed typical-application-plan.json is not valid UTF-8 JSON", {
         cause: error,

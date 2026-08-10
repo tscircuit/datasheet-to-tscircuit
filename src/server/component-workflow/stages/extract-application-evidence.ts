@@ -12,7 +12,7 @@ import {
   writeApplicationEvidenceCommit,
 } from "../application-evidence-commit"
 import { materializeApplicationEvidenceImages } from "../application-evidence-image-materialization"
-import { parseTypicalApplicationPlan } from "../application-plan"
+import { parseTypicalApplicationPlan, parseUnmaterializedTypicalApplicationPlan } from "../application-plan"
 import {
   APPLICATION_CONNECTIVITY_OBSERVER_CONTRACT_SHA256,
   applyApplicationConnectivityObservation,
@@ -95,7 +95,7 @@ export const extractApplicationEvidenceStage = defineApplicationStage({
         },
         on_output: (stream, message) => appendJobLog(services.job_store, context.job_id, stream, message),
         validate: async (workspace, outer_attempt) => {
-          let application_plan = parseTypicalApplicationPlan(
+          let application_plan = parseUnmaterializedTypicalApplicationPlan(
             await readBoundedJsonArtifact({
               path: join(workspace, "typical-application-plan.json"),
               max_bytes: 4 * 1024 * 1024,
@@ -111,7 +111,7 @@ export const extractApplicationEvidenceStage = defineApplicationStage({
             on_output: (stream, message) =>
               appendJobLog(services.job_store, context.job_id, stream, message).catch(() => undefined),
           })
-          application_plan = materialized.application_plan
+          application_plan = parseTypicalApplicationPlan(materialized.application_plan)
           await validateStageDirectory({
             root: join(workspace, "visual-reference"),
             max_files: 64,

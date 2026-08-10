@@ -88,6 +88,13 @@ interface CanonicalEndpoint {
   graph_token: string
 }
 
+declare const standaloneEndpointIdentityBrand: unique symbol
+type StandaloneEndpointIdentity = string & { readonly [standaloneEndpointIdentityBrand]: true }
+
+function standaloneEndpointIdentity(value: string): StandaloneEndpointIdentity {
+  return value as StandaloneEndpointIdentity
+}
+
 const SYMMETRIC_TWO_TERMINAL_KINDS = new Set([
   "ceramiccapacitor",
   "ferritebead",
@@ -374,7 +381,7 @@ export function canonicalizeStandaloneApplicationGraph(input: {
   components: readonly { readonly reference: string; readonly kind: string }[]
 }): string[][] {
   const kinds = componentKinds(input.components)
-  const seen_endpoints = new Map<string, { node: number; endpoint: string }>()
+  const seen_endpoints = new Map<StandaloneEndpointIdentity, { node: number; endpoint: string }>()
   const graph = input.connections.map(({ pins }, node) => {
     if (pins.length < 2) {
       throw new Error(`Application graph node ${node} must contain at least two endpoints`)
@@ -382,16 +389,16 @@ export function canonicalizeStandaloneApplicationGraph(input: {
     const resolved = pins.map((raw_endpoint) => {
       const endpoint = canonicalizeApplicationEndpoint(raw_endpoint, `application node ${node}`)
       const separator = endpoint.indexOf(".")
-      let identity: string
+      let identity: StandaloneEndpointIdentity
       let graph_token: string
       if (separator < 0) {
-        identity = `external:${normalizeElectricalPinLabel(endpoint)}`
+        identity = standaloneEndpointIdentity(`external:${normalizeElectricalPinLabel(endpoint)}`)
         graph_token = identity
       } else {
         const reference = normalizedReference(endpoint.slice(0, separator))
         const port = normalizePin(endpoint.slice(separator + 1))
         if (!port) throw new Error(`Application endpoint ${endpoint} has an empty port`)
-        identity = `${reference}.port:${port}`
+        identity = standaloneEndpointIdentity(`${reference}.port:${port}`)
         graph_token = SYMMETRIC_TWO_TERMINAL_KINDS.has(kinds.get(reference) ?? "")
           ? `${reference}.symmetric_terminal`
           : identity
@@ -773,7 +780,9 @@ export function parseApplicationConnectivityReview(
     "documented connectivity review",
   )
 
-  const [source] = parseApplicationSourceReferences([value.source], "connectivity review source", {
+  const [source] = parseApplicationSourceReferences({
+    value: [value.source],
+    label: "connectivity review source",
     allow_unmaterialized_pdf_visual: true,
   })
   if (!source) throw new Error("connectivity review source is missing")
@@ -966,15 +975,17 @@ When a documented application exists, write:
 
 Each components entry records one visible component. Always include reference
 and kind. Include value or manufacturer_part_number only when that exact text is
-legibly printed in the application figure; otherwise omit it. Every inventoried
+legibly printed in the application figure; otherwise omit it. Never append a U1
+package or ordering suffix found elsewhere in the datasheet. Every inventoried
 component must appear in at least one connection, and every component.port
 endpoint must name an inventoried component.
 
 Each connections entry is one electrically joined node. Bare tokens such as
 VIN, VOUT, ENABLE, and GND are explicit external rail/terminal identities and
 must be retained. Represent whitespace in a printed external label with underscores
-(for example "48V BATT" becomes "48V_BATT"). Net ordering does not matter. Prefer U1 physical pin numbers
-when the image labels them. Inspect every junction dot and keep wire crossings
+(for example "48V BATT" becomes "48V_BATT"). Net ordering does not matter. Resolve
+every U1 endpoint to its physical pin number from the same datasheet; do not emit
+pin-name aliases. Inspect every junction dot and keep wire crossings
 without a junction in separate nodes.
 
 Arrows, bus wedges, braces, interface labels, and text such as "To MCU" describe

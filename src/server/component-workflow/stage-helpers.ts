@@ -17,6 +17,7 @@ import {
   type TypicalApplicationPlan,
 } from "./application-plan"
 import {
+  applicationEvidenceFilePath,
   type CommittedApplicationEvidenceSnapshot,
   readCommittedApplicationEvidenceSnapshot,
 } from "./application-evidence-commit"
@@ -77,7 +78,8 @@ function parseCommittedJson(snapshot: CommittedEvidenceSnapshot, relative_path: 
   const bytes = snapshot.files.get(relative_path)
   if (!bytes) throw new Error(`Committed evidence snapshot is missing ${relative_path}`)
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+    return parsed
   } catch (error) {
     throw new Error(`Committed evidence snapshot contains invalid JSON at ${relative_path}`, {
       cause: error,
@@ -117,10 +119,11 @@ function parseCommittedApplicationJson(
   snapshot: CommittedApplicationEvidenceSnapshot,
   relative_path: string,
 ): unknown {
-  const bytes = snapshot.files.get(relative_path)
+  const bytes = snapshot.files.get(applicationEvidenceFilePath(relative_path))
   if (!bytes) throw new Error(`Committed application evidence is missing ${relative_path}`)
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+    return parsed
   } catch (error) {
     throw new Error(`Committed application evidence contains invalid JSON at ${relative_path}`, {
       cause: error,

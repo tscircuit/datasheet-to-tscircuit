@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath } from "node:fs/promises"
+import { lstat, mkdir, realpath, rm } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve } from "node:path"
 import type { PublicPipelineSnapshot } from "@/shared/job-types"
 import type { LocalRunMode } from "@/shared/local-run"
@@ -12,6 +12,7 @@ import {
   clonePipelineJob,
   createPipelineJobRun,
   deriveApplicationInputBundle,
+  deriveSpiceInputBundle,
   type LocalRunProgressEvent,
   validateLocalInput,
 } from "../server/pipeline-local-run"
@@ -218,6 +219,13 @@ async function runLocalJob({
   const retainedTask = snapshot?.stage_results[taskId]
   const sourceJob = state.jobStore.getJob(sourceJobId)
   if (!sourceJob) throw new Error(`Job ${sourceJobId} was not found`)
+  const derivedModelRunId =
+    !retainedTask &&
+    mode === "pipeline" &&
+    registeredPipelineId === "spice_generation" &&
+    taskId === "find_reference_graphs"
+      ? crypto.randomUUID()
+      : undefined
   const derivedInput =
     !retainedTask &&
     mode === "pipeline" &&
@@ -230,7 +238,16 @@ async function runLocalJob({
           useOpenai: sourceJob.use_openai ?? false,
           additionalInstructions: state.jobStore.getJobRetrySource(sourceJobId)?.additional_instructions,
         })
-      : undefined
+      : derivedModelRunId
+        ? await deriveSpiceInputBundle({
+            sourceJobId,
+            sourceJobDir: jobDir,
+            localRunsRoot: join(rootDir, ".runtime", "local"),
+            modelRunId: derivedModelRunId,
+            useOpenai: sourceJob.use_openai ?? false,
+            additionalInstructions: state.jobStore.getJobRetrySource(sourceJobId)?.additional_instructions,
+          })
+        : undefined
   if (!retainedTask && !derivedInput) {
     throw new Error(`Job ${sourceJobId} has no retained input for ${pipelineId}/${taskId}`)
   }
@@ -241,6 +258,8 @@ async function runLocalJob({
     jobStore: state.jobStore,
     modelRunStore: state.modelRunStore,
   }
+  let createdModelRun = false
+  let executionStarted = false
   try {
     let bundle
     if (retainedTask) {
@@ -264,6 +283,15 @@ async function runLocalJob({
       executionTargetJobId = clone.jobId
       bundle = clone.bundle
       executionKind = "clone"
+    } else if (derivedModelRunId) {
+      state.modelRunStore.createModelRun({
+        model_run_id: derivedModelRunId,
+        job_id: sourceJobId,
+        model_dir: join(jobDir, "spice"),
+        use_openai: sourceJob.use_openai,
+        effort_multiplier: 1,
+      })
+      createdModelRun = true
     }
     if (repairMinutes !== undefined) {
       bundle = {
@@ -288,7 +316,14 @@ async function runLocalJob({
       signal: options.signal,
       on_progress: options.on_progress,
     })
-    return prepared.execute()
+    executionStarted = true
+    return await prepared.execute()
+  } catch (error) {
+    if (createdModelRun && !executionStarted) {
+      state.modelRunStore.deleteModelRunForJob(sourceJobId)
+      await rm(join(jobDir, "spice"), { recursive: true, force: true }).catch(() => undefined)
+    }
+    throw error
   } finally {
     await derivedInput?.cleanup()
   }

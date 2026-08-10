@@ -4,7 +4,10 @@ import { isDeepStrictEqual } from "node:util"
 import { type AgentClient, runAgentArtifactStage } from "../infrastructure/agent"
 import { createStageWorkspace, promoteStageFile, readBoundedTextArtifact } from "../infrastructure/artifacts"
 import type { TypicalApplicationPlan } from "./application-plan"
-import type { CommittedApplicationEvidenceSnapshot } from "./application-evidence-commit"
+import {
+  applicationEvidenceFilePath,
+  type CommittedApplicationEvidenceSnapshot,
+} from "./application-evidence-commit"
 import type { CommittedEvidenceSnapshot } from "./evidence-commit"
 import { applicationPrompt, componentPrompt } from "./prompts"
 import {
@@ -63,7 +66,7 @@ async function materializeCommittedApplicationEvidence(
   snapshot: CommittedApplicationEvidenceSnapshot,
 ): Promise<void> {
   const paths = [
-    "typical-application-plan.json",
+    applicationEvidenceFilePath("typical-application-plan.json"),
     ...[...snapshot.files.keys()]
       .filter((relative_path) => relative_path.startsWith("visual-reference/"))
       .sort(),

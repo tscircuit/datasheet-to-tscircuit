@@ -150,7 +150,7 @@ function sourceProofCorrectionGuidance(
   }
   if (missing_proofs.some((proof) => proof.includes("declared_time_scale_matches_source"))) {
     instructions.push(
-      "Change the x-axis anchor values and x_range min/max together so they describe the printed time scale; do not change x-axis pixels. When server-required-x-anchor-value-span is reported, use that exact span instead of estimating it from rounded grid coordinates.",
+      "Change the x-axis anchor values and x_range min/max together so they describe the printed time scale; do not change x-axis pixels. When server-required-x-anchor-value-span is reported, use that exact span instead of estimating it from rounded grid coordinates. After changing the time calibration, recompute the electrical_binding stimulus PULSE delay, width, and period against the new nonnegative window: keep the printed first edge inside, place the second edge fully inside or hold it beyond the window, and keep the next period beyond the window.",
     )
   }
   if (missing_proofs.some((proof) => proof.includes("declared_voltage_scale_matches_source"))) {

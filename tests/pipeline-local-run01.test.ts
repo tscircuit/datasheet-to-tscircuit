@@ -12,7 +12,11 @@ import {
   restorePipelineTaskInputFiles,
   retainPipelineTaskInputFiles,
 } from "@/server/pipeline"
-import { clonePipelineJob, normalizePartialPipeline } from "@/server/pipeline-local-run"
+import {
+  clonePipelineJob,
+  deriveSpiceInputBundle,
+  normalizePartialPipeline,
+} from "@/server/pipeline-local-run"
 import type { PublicPipelineSnapshot, PublicPipelineStage } from "@/shared/job-types"
 import type { LocalRunSummary } from "@/shared/local-run"
 import type { PipelineTaskInputEnvelope } from "@/shared/pipeline-types"
@@ -47,6 +51,54 @@ async function pathExists(path: string): Promise<boolean> {
     () => false,
   )
 }
+
+test("a never-run SPICE pipeline derives only its initial job boundary", async () => {
+  const temporaryRoot = await mkdtemp(join(tmpdir(), "pipeline-derived-spice-"))
+  const sourceJobDir = join(temporaryRoot, "job")
+  const localRunsRoot = join(temporaryRoot, "local")
+  const restoredRoot = join(temporaryRoot, "restored")
+  await mkdir(join(sourceJobDir, "spice"), { recursive: true })
+  await Promise.all([
+    writeFile(join(sourceJobDir, "job.json"), '{"job_id":"fresh-job"}\n'),
+    writeFile(join(sourceJobDir, "datasheet.pdf"), "datasheet"),
+    writeFile(join(sourceJobDir, "component.circuit.tsx"), "component"),
+    writeFile(join(sourceJobDir, "typical-application.circuit.tsx"), "application"),
+    writeFile(join(sourceJobDir, "spice", "stale-candidate.lib"), "stale"),
+  ])
+  const derived = await deriveSpiceInputBundle({
+    sourceJobId: "fresh-job",
+    sourceJobDir,
+    localRunsRoot,
+    modelRunId: "fresh-model-run",
+    useOpenai: true,
+  })
+  try {
+    expect(derived.bundle.envelope).toMatchObject({
+      pipeline_id: "spice_generation",
+      task_id: "find_reference_graphs",
+      depends_on: [],
+      dependency_outputs: {},
+      execution_context: {
+        job_id: "fresh-job",
+        model_run_id: "fresh-model-run",
+        model_dir: join(sourceJobDir, "spice"),
+        use_openai: true,
+      },
+    })
+    await mkdir(restoredRoot, { recursive: true })
+    await restorePipelineTaskInputFiles({
+      bundle: derived.bundle,
+      destination_root: restoredRoot,
+    })
+    expect(await readFile(join(restoredRoot, "datasheet.pdf"), "utf8")).toBe("datasheet")
+    expect(await readFile(join(restoredRoot, "component.circuit.tsx"), "utf8")).toBe("component")
+    expect(await readFile(join(restoredRoot, "typical-application.circuit.tsx"), "utf8")).toBe("application")
+    expect(await pathExists(join(restoredRoot, "spice"))).toBe(false)
+  } finally {
+    await derived.cleanup()
+    await rm(temporaryRoot, { recursive: true, force: true })
+  }
+})
 
 test("in-place input restoration preserves accumulated SPICE graphs and previews", async () => {
   const temporaryRoot = await mkdtemp(join(tmpdir(), "pipeline-preserve-spice-"))

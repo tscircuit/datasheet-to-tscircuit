@@ -2,7 +2,10 @@ import { createHash } from "node:crypto"
 import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseComponentEvidence } from "../component-evidence"
-import { readCommittedApplicationEvidenceSnapshot } from "../component-workflow/application-evidence-commit"
+import {
+  applicationEvidenceFilePath,
+  readCommittedApplicationEvidenceSnapshot,
+} from "../component-workflow/application-evidence-commit"
 import { readCommittedEvidenceSnapshot } from "../component-workflow/evidence-commit"
 import {
   applicationTargetIdentityFromEvidence,
@@ -70,7 +73,9 @@ export async function prepareReferenceGraphInputs(input: {
     )
   }
   const evidence_bytes = evidence_snapshot.files.get("component-evidence.json")
-  const application_plan_bytes = application_evidence_snapshot.files.get("typical-application-plan.json")
+  const application_plan_bytes = application_evidence_snapshot.files.get(
+    applicationEvidenceFilePath("typical-application-plan.json"),
+  )
   if (!evidence_bytes || !application_plan_bytes) {
     throw new Error("Committed evidence snapshot is missing a required model-workspace input")
   }

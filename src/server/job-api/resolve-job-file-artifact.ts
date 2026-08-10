@@ -1,7 +1,10 @@
 import { constants } from "node:fs"
 import { lstat, open, realpath } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
-import { readCommittedApplicationEvidenceSnapshot } from "../component-workflow/application-evidence-commit"
+import {
+  applicationEvidenceFilePath,
+  readCommittedApplicationEvidenceSnapshot,
+} from "../component-workflow/application-evidence-commit"
 import { readCommittedEvidenceSnapshot } from "../component-workflow/evidence-commit"
 import { readModelPublication, readVerifiedPublicationArtifact } from "../modeling"
 
@@ -360,7 +363,7 @@ export async function resolveJobFileArtifact(
         ? undefined
         : await readCommittedEvidenceSnapshot(job_dir)
       const artifact_bytes =
-        committed_application_evidence?.files.get(static_file.relative_path) ??
+        committed_application_evidence?.files.get(applicationEvidenceFilePath(static_file.relative_path)) ??
         committed_legacy_evidence?.files.get(static_file.relative_path)
       if (!artifact_bytes) return { status: "missing", download_name: descriptor.download_name }
       return {

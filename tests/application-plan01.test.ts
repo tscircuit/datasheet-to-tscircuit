@@ -1,16 +1,26 @@
 import { expect, test } from "bun:test"
 import { applicationSourceNetName } from "@/server/component-workflow/application-endpoint"
-import { parseTypicalApplicationPlan } from "@/server/component-workflow/application-plan"
+import {
+  parseTypicalApplicationPlan,
+  parseUnmaterializedTypicalApplicationPlan,
+} from "@/server/component-workflow/application-plan"
 import { applicationPrompt } from "@/server/component-workflow/prompts"
+
+interface DraftSourceReference {
+  page: number
+  figure?: string
+  method?: "pdf_text" | "pdf_visual" | "calculated" | "package_standard"
+  confidence?: "high" | "medium" | "low"
+}
 
 interface DraftApplicationComponent {
   reference: string
   kind: string
   value: string
   manufacturer_part_number?: string
-  source_references?: Array<{ page: number; figure?: string }>
+  source_references?: DraftSourceReference[]
   footprint?: string
-  footprint_source_references?: Array<{ page: number; figure?: string }>
+  footprint_source_references?: DraftSourceReference[]
 }
 
 function requiredItem<T>(items: readonly T[], index: number): T {
@@ -25,7 +35,7 @@ function documentedPlan(pcb_implementation: "verified" | "schematic_only" = "sch
   pcb_implementation?: "verified" | "schematic_only"
   title: string
   description: string
-  source_references: Array<{ page: number; figure?: string }>
+  source_references: DraftSourceReference[]
   components: DraftApplicationComponent[]
   connections: Array<{ net: string; pins: string[] }>
 } {
@@ -71,6 +81,29 @@ test("documented application plans require a mode and canonicalize the target co
   expect(() => parseTypicalApplicationPlan(missing_mode)).toThrow(
     "documented typical-application evidence must declare pcb_implementation",
   )
+})
+
+test("agent application evidence leaves PDF image materialization to the server", () => {
+  const draft = documentedPlan()
+  requiredItem(draft.components, 0).reference = "U1"
+  draft.connections = draft.connections.map((connection) => ({
+    ...connection,
+    pins: connection.pins.map((pin) => pin.replace("LM393P.", "U1.")),
+  }))
+  draft.source_references = [
+    {
+      page: 7,
+      figure: "Typical application",
+      method: "pdf_visual",
+      confidence: "high",
+    },
+  ]
+
+  expect(parseUnmaterializedTypicalApplicationPlan(draft).source_references[0]).toMatchObject({
+    page: 7,
+    method: "pdf_visual",
+  })
+  expect(() => parseTypicalApplicationPlan(draft)).toThrow("image rendered at exactly 200 DPI")
 })
 
 test("application prompts bind target identity and executable passive spelling", () => {

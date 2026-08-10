@@ -56,9 +56,7 @@ export const waitForComponentStage = defineApplicationStage({
         validateGeneratedSource(source, "component")
         let circuit_json: unknown
         try {
-          circuit_json = JSON.parse(
-            new TextDecoder("utf-8", { fatal: true }).decode(circuit_json_bytes),
-          ) as unknown
+          circuit_json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(circuit_json_bytes))
         } catch (error) {
           throw new Error("Published component Circuit JSON is not valid UTF-8 JSON", { cause: error })
         }

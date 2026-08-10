@@ -1026,6 +1026,31 @@ test("source-proof correction feedback preserves server-recognized calibration e
   ])
 })
 
+test("time-scale correction feedback keeps the bound stimulus inside the recalibrated window", () => {
+  const observation = parseReferenceGraphObservation(validObservationValue(), discovery, model_interface)
+  const feedback = sourceProofRejectionDiagnostics(observation, {
+    version: 1,
+    source_pdf_sha256,
+    results: [
+      {
+        status: "ineligible",
+        graph_id: "load_transient",
+        code: "axis_calibration_unproven",
+        reason: "The declared time scale does not match the source.",
+        diagnostic: {
+          recognized_measurements: ["server-required-x-anchor-value-span:0.001s"],
+          missing_proofs: ["declared_time_scale_matches_source"],
+        },
+      },
+    ],
+  })[0]!
+
+  expect(feedback).toContain("use that exact span")
+  expect(feedback).toContain("recompute the electrical_binding stimulus PULSE delay, width, and period")
+  expect(feedback).toContain("printed first edge inside")
+  expect(feedback).toContain("next period beyond the window")
+})
+
 test("source-proof correction feedback distinguishes clipped scope controls from bad axis values", () => {
   const observation = parseReferenceGraphObservation(validObservationValue(), discovery, model_interface)
   const feedback = sourceProofRejectionDiagnostics(observation, {

@@ -60,10 +60,15 @@ wait for a generated component and do not create circuit TSX.
 
 Use pdftotext/pdfinfo to locate application figures. Render selected PDF pages
 at 200 DPI and inspect the pixels. Transcribe every visible component, terminal,
-wire, and junction. Use U1 for the datasheet target, but do not infer component
-pin aliases from any component artifact. Record not_present only after searching
-the relevant sections. The server independently reviews the PDF and compares the
-two application graphs. On a correction attempt, edit the retained candidate.
+wire, and junction. Use U1 for the datasheet target. Resolve its endpoints to
+physical pin numbers from the same datasheet (for example U1.1), never aliases
+from a generated component. Record U1 identity fields only when that exact text
+is printed in the selected application figure; do not append a package or order
+suffix found elsewhere. Cite PDF pages, but omit image/render_dpi metadata: the
+server renders and binds every cited page at 200 DPI. Record not_present only
+after searching the relevant sections. The server independently reviews the PDF
+and compares the two application graphs. On a correction attempt, edit the
+retained candidate.
 ${input.feedback ? `\nThe previous artifact was rejected. Correct every item:\n${boundedFeedback(input.feedback)}\n` : ""}${userContext(input.additional_instructions)}`
 }
 
