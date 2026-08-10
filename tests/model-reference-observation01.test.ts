@@ -463,16 +463,18 @@ function validObservationValue() {
 
 test("Find Reference Graphs rejects comparison fields and retains server-owned simulator eligibility", () => {
   const value = validObservationValue()
-  expect(() => parseFoundReferenceGraphObservation(value, discovery, model_interface)).toThrow(
+  expect(() => parseFoundReferenceGraphObservation(value, discovery)).toThrow(
     "electrical_binding belongs to Create Comparison Graphs",
   )
   delete (value.graphs[0] as Partial<(typeof value.graphs)[number]>).electrical_binding
   delete (value.graphs[0] as Partial<(typeof value.graphs)[number]>).channels
-  const parsed = parseFoundReferenceGraphObservation(value, discovery, model_interface)
+  const parsed = parseFoundReferenceGraphObservation(value, discovery)
   expect(foundObservedGraphs(parsed)).toHaveLength(1)
   expect(parsed.graphs[0]).not.toHaveProperty("electrical_binding")
   expect(parsed.graphs[0]).not.toHaveProperty("channels")
   expect(buildFoundReferenceGraphObserverPrompt()).toContain("exclusively to Create Comparison Graphs")
+  expect(buildFoundReferenceGraphObserverPrompt()).not.toContain("model-interface.json")
+  expect(buildFoundReferenceGraphObserverPrompt()).not.toContain("application-fixture-contract.json")
   expect(buildReferenceGraphObserverPrompt()).toContain(
     "reference-graph.png is the exact server-rendered crop",
   )
@@ -721,6 +723,8 @@ test("reference graph inventory sends retained validation errors to every correc
   const agent_client: AgentClient = {
     async run(input) {
       prompts.push(input.prompt)
+      expect(await Bun.file(join(input.workspace, "model-interface.json")).exists()).toBe(false)
+      expect(await Bun.file(join(input.workspace, "application-fixture-contract.json")).exists()).toBe(false)
       const hints = (await Bun.file(join(input.workspace, "time-graph-hints.json")).json()) as {
         source_pdf_sha256: string
       }
@@ -775,8 +779,6 @@ test("reference graph inventory sends retained validation errors to every correc
       attempt_dir,
       debug_dir,
       signal: new AbortController().signal,
-      model_interface,
-      application_fixture,
     }),
   ).rejects.toThrow("model-reference-observation.json.graphs must be an array")
   expect(prompts).toHaveLength(4)

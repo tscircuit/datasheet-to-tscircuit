@@ -260,10 +260,8 @@ export async function findReferenceGraphs(input: {
   attempt_dir: string
   debug_dir: string
   signal: AbortSignal
-  model_interface: ModelInterface
-  application_fixture: ApplicationFixtureContract
 }): Promise<FoundReferenceGraphInventory> {
-  const { context, services, attempt_dir, debug_dir, signal, model_interface, application_fixture } = input
+  const { context, services, attempt_dir, debug_dir, signal } = input
   const datasheet_path = join(context.model_dir, "datasheet.pdf")
   const extension = join(import.meta.dir, "../../infrastructure/agent/image-read-extension.ts")
   const logOutput = (stream: JobLogStream, message: string) =>
@@ -290,8 +288,6 @@ export async function findReferenceGraphs(input: {
         files: [
           { source: join(context.model_dir, "AGENTS.md") },
           { source: datasheet_path, destination: "datasheet.pdf" },
-          { source: join(context.model_dir, "model-interface.json") },
-          { source: join(context.model_dir, "application-fixture-contract.json") },
           { source: time_graph_hints_path },
         ],
       }),
@@ -311,8 +307,6 @@ export async function findReferenceGraphs(input: {
           max_nodes: 20_000,
         }),
         time_graph_discovery,
-        model_interface,
-        application_fixture,
       )
       await assertFoundReferenceGraphCaptions({
         observation,

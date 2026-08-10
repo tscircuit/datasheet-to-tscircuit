@@ -16,15 +16,20 @@ import { defineModelStage } from "./stage-factory"
 
 type Readiness = "ready" | "failed" | "waiting"
 
-function inspectEvidenceReadiness(input: { job_id: string; job_store: JobStore }): Readiness {
+function inspectModelEvidenceReadiness(input: { job_id: string; job_store: JobStore }): Readiness {
   const job = input.job_store.getJob(input.job_id)
   if (!job) return "failed"
-  if (job.evidence_available) return "ready"
   const component_pipeline = job.pipelines?.component_generation ?? job.pipeline
+  const application_pipeline = job.pipelines?.typical_application
+  const application_evidence_ready =
+    application_pipeline?.stage_results.extract_application_evidence?.status === "completed"
+  if (job.evidence_available && application_evidence_ready) return "ready"
   if (
     job.is_complete ||
     component_pipeline?.status === "failed" ||
-    component_pipeline?.status === "cancelled"
+    component_pipeline?.status === "cancelled" ||
+    application_pipeline?.status === "failed" ||
+    application_pipeline?.status === "cancelled"
   ) {
     return "failed"
   }
@@ -73,8 +78,8 @@ async function waitForTerminalReadiness(input: {
   })
 }
 
-/** Waits only for the committed evidence required by the first model task. */
-export async function waitForEvidenceBeforeModelPipeline(input: {
+/** Coordinates the exact committed evidence first consumed by comparison design. */
+export async function waitForModelEvidenceBeforeComparison(input: {
   job_id: string
   model_run_id: string
   job_store: JobStore
@@ -90,10 +95,10 @@ export async function waitForEvidenceBeforeModelPipeline(input: {
   updateModelProgress({
     store: input.model_run_store,
     model_run_id: input.model_run_id,
-    phase: "characterizing",
-    message: "Waiting for committed datasheet evidence",
+    phase: "designing_validation",
+    message: "Waiting for committed component and application evidence",
   })
-  await waitForTerminalReadiness({ ...input, inspect: inspectEvidenceReadiness })
+  await waitForTerminalReadiness({ ...input, inspect: inspectModelEvidenceReadiness })
 }
 
 /**

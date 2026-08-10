@@ -541,14 +541,22 @@ test("COMPONENT_PIPELINE publishes a validated documented application end to end
   expect(Object.values(application_pipeline?.stage_results ?? {}).map(({ status }) => status)).toEqual(
     Array(7).fill("completed"),
   )
-  expect(agent_calls).toEqual([
-    "Datasheet evidence extraction",
-    "Independent footprint geometry verification",
-    "Component source generation",
-    "Typical-application evidence extraction",
-    "Independent application connectivity verification",
-    "Application source generation",
-  ])
+  expect([...agent_calls].sort()).toEqual(
+    [
+      "Datasheet evidence extraction",
+      "Independent footprint geometry verification",
+      "Component source generation",
+      "Typical-application evidence extraction",
+      "Independent application connectivity verification",
+      "Application source generation",
+    ].sort(),
+  )
+  expect(agent_calls.indexOf("Component source generation")).toBeLessThan(
+    agent_calls.indexOf("Application source generation"),
+  )
+  expect(Date.parse(application_pipeline?.started_at ?? "")).toBeLessThan(
+    Date.parse(pipeline?.stage_results.publish_component.completed_at ?? ""),
+  )
 
   const component_validation = JSON.parse(await readFile(join(job_dir, "component-validation.json"), "utf8"))
   const application_validation = JSON.parse(
@@ -934,11 +942,15 @@ test("component workflow preserves missing-tsci failures and never invokes sourc
     error: { code: "process_spawn_failed", operation: "run_external_process" },
   })
   expect(job?.pipeline?.stage_results.repair_component.status).toBe("skipped")
-  expect(agent_calls).toEqual([
-    "Datasheet evidence extraction",
-    "Independent footprint geometry verification",
-    "Component source generation",
-  ])
+  expect([...agent_calls].sort()).toEqual(
+    [
+      "Datasheet evidence extraction",
+      "Independent footprint geometry verification",
+      "Component source generation",
+      "Typical-application evidence extraction",
+      "Independent application connectivity verification",
+    ].sort(),
+  )
 })
 
 test("evidence extraction rejects an invalid server-rendered PNG before publication", async () => {
@@ -993,7 +1005,12 @@ test("evidence extraction rejects an invalid server-rendered PNG before publicat
   })
   expect(job_store.getJob("component_invalid_reference_png")?.evidence_available).toBeFalsy()
   expect(job_store.getJob("component_invalid_reference_png")?.validation?.evidence).toBe("failed")
-  expect(agent_calls).toEqual(Array(4).fill("Datasheet evidence extraction"))
+  expect([...agent_calls].sort()).toEqual(
+    [
+      ...Array(4).fill("Datasheet evidence extraction"),
+      ...Array(4).fill("Typical-application evidence extraction"),
+    ].sort(),
+  )
   expect(await Bun.file(join(job_dir, "component-evidence.json")).exists()).toBe(false)
   expect(await Bun.file(join(job_dir, "visual-reference")).exists()).toBe(false)
   expect(await Bun.file(join(job_dir, "evidence-commit.json")).exists()).toBe(false)

@@ -36,6 +36,7 @@ export const PIPELINE_DEBUG_CATALOG = Object.freeze([
     description: "Reconstruct and compare datasheet waveforms before publishing a SPICE-backed component.",
     stages: [
       "find_reference_graphs",
+      "wait_for_model_evidence",
       "create_comparison_graphs",
       "infer_spice_model",
       "create_simulation_tsx",

@@ -303,6 +303,18 @@ export class JobStore {
     return true
   }
 
+  claimCoordinatedPipelineExecutions(job_id: string, pipeline_ids: readonly string[]): boolean {
+    const job = this.job_map.get(job_id)
+    if (!job || this.job_deletion_lease_map.has(job_id)) return false
+    if (pipeline_ids.length === 0 || new Set(pipeline_ids).size !== pipeline_ids.length) return false
+    if ((this.active_pipeline_execution_map.get(job_id)?.size ?? 0) > 0) return false
+    if (job.cancellation_controller.signal.aborted) {
+      job.cancellation_controller = new AbortController()
+    }
+    this.active_pipeline_execution_map.set(job_id, new Set(pipeline_ids))
+    return true
+  }
+
   releasePipelineExecution(job_id: string, pipeline_id: string): void {
     const active = this.active_pipeline_execution_map.get(job_id)
     if (!active) return
