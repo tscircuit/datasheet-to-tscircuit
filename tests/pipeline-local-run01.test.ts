@@ -107,6 +107,7 @@ test("in-place input restoration preserves accumulated SPICE graphs and previews
   try {
     await mkdir(join(jobDir, "spice", "current-previews", "old", "cases"), { recursive: true })
     await writeFile(join(jobDir, "datasheet.pdf"), "original datasheet")
+    await writeFile(join(jobDir, "job.json"), '{"status":"retained"}\n')
     await writeFile(join(jobDir, "spice", "current-preview.json"), '{"revision":"old"}\n')
     await writeFile(
       join(jobDir, "spice", "current-previews", "old", "cases", "figure.circuit.tsx"),
@@ -143,6 +144,7 @@ test("in-place input restoration preserves accumulated SPICE graphs and previews
       })}\n`,
     )
     await writeFile(join(jobDir, "datasheet.pdf"), "mutated datasheet")
+    await writeFile(join(jobDir, "job.json"), '{"status":"live"}\n')
     await writeFile(join(jobDir, "spice", "current-preview.json"), '{"revision":"new"}\n')
     await mkdir(join(jobDir, "spice", "current-previews", "new", "cases"), { recursive: true })
     const newGraph = join(jobDir, "spice", "current-previews", "new", "cases", "figure.circuit.json")
@@ -152,9 +154,11 @@ test("in-place input restoration preserves accumulated SPICE graphs and previews
       bundle: await loadPipelineTaskInputBundle(inputPath),
       destination_root: jobDir,
       preserved_roots: ["spice"],
+      preserved_paths: ["job.json"],
     })
 
     expect(await readFile(join(jobDir, "datasheet.pdf"), "utf8")).toBe("original datasheet")
+    expect(await readFile(join(jobDir, "job.json"), "utf8")).toBe('{"status":"live"}\n')
     expect(await readFile(join(jobDir, "spice", "current-preview.json"), "utf8")).toBe('{"revision":"new"}\n')
     expect(await readFile(newGraph, "utf8")).toBe("new simulation graph")
     expect(

@@ -198,6 +198,7 @@ export async function executePipeline(input: {
   taskId?: string
   runDir: string
   signal?: AbortSignal
+  refresh_job?: () => Promise<void>
   normalize_snapshot?: (snapshot: PublicPipelineSnapshot) => PublicPipelineSnapshot
   on_snapshot?: (snapshot: PublicPipelineSnapshot) => void
 }): Promise<PipelineRunResult<PipelineOutputMap>> {
@@ -326,6 +327,7 @@ export async function executePipeline(input: {
                   job_store: input.jobStore,
                   model_run_store: input.modelRunStore,
                   signal,
+                  refresh_job: input.refresh_job,
                 })
               }
               if (stage_id === "wait_for_component") {
@@ -335,6 +337,7 @@ export async function executePipeline(input: {
                   job_store: input.jobStore,
                   model_run_store: input.modelRunStore,
                   signal,
+                  refresh_job: input.refresh_job,
                 })
               }
             }

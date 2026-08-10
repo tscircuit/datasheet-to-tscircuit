@@ -97,6 +97,7 @@ export async function restoreJobDirectory(input: {
   job_id: string
   job_dir: string
   job_store: JobStore
+  active_job_state?: "interrupt" | "preserve"
 }): Promise<Job | undefined> {
   const checkpoint_path = join(input.job_dir, "job.json")
   const snapshot = await readJobMarker(checkpoint_path, input.job_id)
@@ -280,7 +281,13 @@ export async function restoreJobDirectory(input: {
         : undefined),
     typical_application: parsePublicPipelineSnapshot(saved_pipelines?.typical_application),
   }
-  const interrupted = !saved_status || ACTIVE_JOB_STATUSES.has(saved_status)
+  const active_job_state = input.active_job_state ?? "interrupt"
+  const active_checkpoint = Boolean(saved_status && ACTIVE_JOB_STATUSES.has(saved_status))
+  const preserved_active_status =
+    saved_status && active_job_state === "preserve" && ACTIVE_JOB_STATUSES.has(saved_status)
+      ? saved_status
+      : undefined
+  const interrupted = !saved_status || (active_job_state === "interrupt" && active_checkpoint)
   const published_pipeline_completed = Boolean(
     (restored_pipelines.component_generation?.pipeline_id === "component_generation" &&
       restored_pipelines.component_generation.status === "completed" &&
@@ -298,9 +305,11 @@ export async function restoreJobDirectory(input: {
     ? "failed"
     : recover_published_component
       ? "complete"
-      : interrupted
-        ? "failed"
-        : saved_status
+      : preserved_active_status
+        ? preserved_active_status
+        : interrupted
+          ? "failed"
+          : saved_status
   const created_at =
     typeof saved?.created_at === "string"
       ? saved.created_at

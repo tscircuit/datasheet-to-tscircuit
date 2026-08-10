@@ -115,6 +115,7 @@ async function refreshJobFromRestoredWorkspace(input: {
     job_id: input.jobId,
     job_dir: input.jobDir,
     job_store: restoredStore,
+    active_job_state: "preserve",
   })
   if (!restored) throw new Error(`Retained input for job ${input.jobId} has no restorable job checkpoint`)
   const retrySource = restoredStore.getJobRetrySource(input.jobId)
@@ -382,6 +383,10 @@ export async function createPipelineJobRun(input: {
         // paths, but it must never roll back the selected job's accumulated
         // SPICE candidates, reference graphs, simulations, or live preview.
         preserved_roots: envelope.pipeline_id === "spice_generation" ? ["spice"] : [],
+        // The selected job is the execution container, not a task artifact.
+        // Rewinding its live checkpoint can erase progress written by another
+        // pipeline or by the server process coordinating this Local run.
+        preserved_paths: ["job.json"],
       })
       await refreshJobFromRestoredWorkspace({
         context: input.context,
@@ -521,6 +526,12 @@ export async function createPipelineJobRun(input: {
       taskId: input.taskId,
       runDir,
       signal: executionSignal,
+      refresh_job: () =>
+        refreshJobFromRestoredWorkspace({
+          context: input.context,
+          jobId: input.targetJobId,
+          jobDir: targetJobDir,
+        }),
       normalize_snapshot: (pipeline) =>
         normalizePartialPipeline({
           snapshot: pipeline,

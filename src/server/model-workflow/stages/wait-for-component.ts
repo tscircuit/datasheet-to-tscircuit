@@ -61,7 +61,26 @@ async function waitForTerminalReadiness(input: {
   job_store: JobStore
   signal: AbortSignal
   inspect: (input: { job_id: string; job_store: JobStore }) => Readiness
+  refresh_job?: () => Promise<void>
+  refresh_interval_ms?: number
 }): Promise<void> {
+  if (input.refresh_job) {
+    while (!input.signal.aborted) {
+      await input.refresh_job()
+      if (input.inspect(input) !== "waiting") return
+      await new Promise<void>((resolve) => {
+        let timeout: ReturnType<typeof setTimeout> | undefined
+        const finish = () => {
+          if (timeout) clearTimeout(timeout)
+          input.signal.removeEventListener("abort", finish)
+          resolve()
+        }
+        input.signal.addEventListener("abort", finish, { once: true })
+        timeout = setTimeout(finish, input.refresh_interval_ms ?? 1_000)
+      })
+    }
+    return
+  }
   if (input.signal.aborted || input.inspect(input) !== "waiting") return
   await new Promise<void>((resolve) => {
     let unsubscribe: (() => void) | undefined
@@ -85,6 +104,8 @@ export async function waitForModelEvidenceBeforeComparison(input: {
   job_store: JobStore
   model_run_store: ModelRunStore
   signal: AbortSignal
+  refresh_job?: () => Promise<void>
+  refresh_interval_ms?: number
 }): Promise<void> {
   input.model_run_store.updateModelRun(input.model_run_id, {
     status: "setting_up",
@@ -111,6 +132,8 @@ export async function waitForComponentBeforePublication(input: {
   job_store: JobStore
   model_run_store: ModelRunStore
   signal: AbortSignal
+  refresh_job?: () => Promise<void>
+  refresh_interval_ms?: number
 }): Promise<void> {
   input.model_run_store.updateModelRun(input.model_run_id, {
     status: "waiting_for_component",
