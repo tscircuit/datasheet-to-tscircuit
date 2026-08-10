@@ -33,17 +33,24 @@ function tscircuitPassiveValue(value: string): string | undefined {
 export function evidencePrompt(input: { additional_instructions?: string; feedback?: string }): string {
   return `Extract authoritative component evidence from datasheet.pdf.
 
-Read AGENTS.md and EVIDENCE-SCHEMA.md. Write only component-evidence.json,
+Read AGENTS.md and EVIDENCE-SCHEMA.md. Write only component-footprint-catalog.json,
 and files under visual-reference/. Do not search for a typical application and
 do not create circuit TSX.
 
 Use pdftotext/pdfinfo to find relevant pages. Render selected PDF pages at 200
-DPI with stable names, then inspect the pixels. Resolve one exact orderable
-part/package combination. Cite every identity, pin, orientation, and pad value.
-Trace land-pattern dimension leaders. Record unresolved rather than guessing.
-The server strictly parses the artifact and derives its own footprint and
-schematic plans. Before returning, compare component-evidence.json field-by-field
-against the canonical example. On a correction attempt, edit the retained
+DPI with stable names, then inspect the pixels. Find every distinct physical
+package that has a complete, usable PCB copper land pattern and pinout in the
+datasheet. Write one catalog entry per physical copper footprint. Tape/reel,
+quantity, temperature-grade, and orderable suffixes are aliases, not footprints.
+A package outline, bottom view, example board layout, and stencil drawing are
+representations or fabrication aids for one package, not separate footprints;
+never use stencil apertures as copper pads. Cite every identity, pin,
+orientation, and pad value. Trace land-pattern dimension leaders. Record
+unresolved rather than guessing. Choose one documented orderable as the
+deterministic default. The server strictly parses and physically deduplicates
+the catalog, then derives its own footprint and schematic plans. Before
+returning, compare every component_evidence entry field-by-field against the
+canonical examples. On a correction attempt, edit the retained
 candidate instead of re-extracting facts that are already supported.
 ${input.feedback ? `\nThe previous artifact was rejected. Correct every item:\n${boundedFeedback(input.feedback)}\n` : ""}${userContext(input.additional_instructions)}`
 }
@@ -76,7 +83,8 @@ export function componentPrompt(input: { feedback?: string }): string {
   return `Create the reusable tscircuit component from the approved artifacts.
 
 Read AGENTS.md, component-evidence.json, component-schematic-plan.json, and
-footprint-plan.json. Write only index.circuit.tsx. The datasheet is intentionally
+footprint-plan.json. The server has projected the one target physical footprint
+for this candidate into those files. Write only index.circuit.tsx. The datasheet is intentionally
 not present. Treat every input JSON and reference image as read-only.
 
 Default-export a production component using the exact ordering code (or part

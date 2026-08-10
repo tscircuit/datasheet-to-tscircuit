@@ -7,15 +7,28 @@ export function CodePanel({
   job,
   artifact = "component",
   local_run_id,
+  footprint_id,
 }: {
   job: Job
   artifact?: "component" | "typical_application"
   local_run_id?: string
+  footprint_id?: string
 }) {
   const [is_copied, setIsCopied] = useState(false)
-  const code = artifact === "component" ? job.component_code : job.typical_application_code
+  const selected_footprint = footprint_id
+    ? job.component_footprints?.footprints.find((footprint) => footprint.footprint_id === footprint_id)
+    : undefined
+  const code =
+    artifact === "component"
+      ? (selected_footprint?.component_code ?? job.component_code)
+      : job.typical_application_code
   if (!code) return null
-  const file_name = artifact === "component" ? "index.circuit.tsx" : "typical-application.circuit.tsx"
+  const file_name =
+    artifact === "component"
+      ? footprint_id
+        ? `${footprint_id}.circuit.tsx`
+        : "index.circuit.tsx"
+      : "typical-application.circuit.tsx"
 
   const copyCode = async () => {
     await navigator.clipboard.writeText(code)
@@ -35,7 +48,12 @@ export function CodePanel({
             {is_copied ? <Check size={14} /> : <Clipboard size={14} />}
             {is_copied ? "Copied" : "Copy"}
           </button>
-          <a href={getJobFileUrl(job.job_id, artifact, undefined, local_run_id)}>
+          <a
+            href={getJobFileUrl(job.job_id, footprint_id ? "component_variant" : artifact, {
+              local_run_id,
+              ...(footprint_id ? { footprint_id } : {}),
+            })}
+          >
             <Download size={14} /> Download
           </a>
         </div>

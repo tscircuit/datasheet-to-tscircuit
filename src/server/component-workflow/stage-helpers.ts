@@ -1,10 +1,13 @@
 import { readFile } from "node:fs/promises"
 import type { AnyCircuitElement } from "circuit-json"
-import type { JobValidation } from "@/shared/job-types"
+import type { ComponentFootprintPreviews, JobValidation } from "@/shared/job-types"
 import { isCircuitElementArray } from "../component-circuit-json"
 import {
   type ComponentEvidence,
+  type ComponentFootprintCatalog,
+  createSingleFootprintCatalog,
   createFootprintPlanFromEvidence,
+  parseComponentFootprintCatalog,
   parseComponentEvidence,
 } from "../component-evidence"
 import { type ComponentSchematicPlan, createComponentSchematicPlan } from "../component-schematic-plan"
@@ -113,6 +116,46 @@ export async function readApprovedComponentEvidenceBundle(job_dir: string): Prom
 
 export async function readApprovedEvidence(job_dir: string): Promise<ApprovedComponentEvidence> {
   return (await readApprovedComponentEvidenceBundle(job_dir)).evidence
+}
+
+export function parseApprovedFootprintCatalogSnapshot(
+  snapshot: CommittedEvidenceSnapshot,
+): ComponentFootprintCatalog {
+  if (!snapshot.files.has("component-footprint-catalog.json")) {
+    return createSingleFootprintCatalog({
+      component_evidence: parseApprovedEvidenceSnapshot(snapshot).component_evidence,
+    })
+  }
+  return parseComponentFootprintCatalog(parseCommittedJson(snapshot, "component-footprint-catalog.json"))
+}
+
+export async function readApprovedComponentFootprintCatalog(
+  job_dir: string,
+): Promise<ComponentFootprintCatalog> {
+  const snapshot = await readCommittedEvidenceSnapshot(job_dir)
+  if (!snapshot) {
+    throw new Error("Approved evidence is unavailable because evidence-commit.json has not been published")
+  }
+  return parseApprovedFootprintCatalogSnapshot(snapshot)
+}
+
+export function componentFootprintPreviewsFromCatalog(
+  catalog: ComponentFootprintCatalog,
+): ComponentFootprintPreviews {
+  return {
+    default_footprint_id: catalog.default_footprint_id,
+    footprints: catalog.footprints.map((footprint) => ({
+      footprint_id: footprint.footprint_id,
+      label: footprint.label,
+      aliases: footprint.aliases,
+      ordering_codes: footprint.ordering_codes,
+      package_name: footprint.component_evidence.package.name.value,
+      ...(footprint.component_evidence.package.code
+        ? { package_code: footprint.component_evidence.package.code.value }
+        : {}),
+      pin_count: footprint.component_evidence.package.pin_count.value,
+    })),
+  }
 }
 
 function parseCommittedApplicationJson(

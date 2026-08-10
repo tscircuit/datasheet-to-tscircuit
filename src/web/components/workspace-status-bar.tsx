@@ -142,7 +142,7 @@ export function WorkspaceStatusBar({
               <DropdownMenu.Item asChild>
                 <a
                   className="workspace-download-item"
-                  href={getJobFileUrl(job.job_id, "component", undefined, local_run_id)}
+                  href={getJobFileUrl(job.job_id, "component", { local_run_id })}
                 >
                   <Boxes size={14} /> Component TSX
                 </a>
@@ -162,7 +162,7 @@ export function WorkspaceStatusBar({
                     <DropdownMenu.Item asChild>
                       <a
                         className="workspace-download-item"
-                        href={getJobFileUrl(job.job_id, "typical_application", undefined, local_run_id)}
+                        href={getJobFileUrl(job.job_id, "typical_application", { local_run_id })}
                       >
                         <CircuitBoard size={14} /> {job.typical_application_title ?? "Typical application"}{" "}
                         TSX

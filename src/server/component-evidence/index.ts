@@ -1,5 +1,11 @@
 export { canonicalizeComponentEvidenceInput } from "./canonicalize-component-evidence"
 export {
+  createSingleFootprintCatalog,
+  getDefaultFootprint,
+  parseComponentFootprintCatalog,
+  physicalFootprintSignature,
+} from "./component-footprint-catalog"
+export {
   COMPONENT_EVIDENCE_SCHEMA_ID,
   COMPONENT_EVIDENCE_VERSION,
   DRAWING_ORIENTATIONS,
@@ -22,3 +28,7 @@ export type {
   PinEvidence,
   SchematicPinRole,
 } from "./types"
+export type {
+  ComponentFootprintCatalog,
+  ComponentFootprintVariant,
+} from "./component-footprint-catalog"
