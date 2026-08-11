@@ -127,6 +127,9 @@ port_hints verbatim. This preserves alphanumeric ball names without invalid
 keys such as pinA1 and without confusing a physical ball with a functional
 label. Render the selected plan through a <footprint> containing <smtpad> and
 <platedhole> JSX elements whose portHints props are copied from port_hints.
+Every server-derived SMT pad is a rectangular width/height bound: render it
+with literal shape="rect" and layer="top". Do not omit shape and do not invent
+unsupported spellings such as roundrect or rounded_rect.
 Never pass the raw pad-plan array directly to the chip footprint prop: raw pad
 objects bypass tscircuit's JSX port binding. Type reusable props with ChipProps plus footprintVariant; do not use any,
 as any, as unknown, or an untyped index signature.

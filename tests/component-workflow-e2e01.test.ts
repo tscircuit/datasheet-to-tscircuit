@@ -222,8 +222,8 @@ const component_source = `export default function Generic2() {
       manufacturerPartNumber="GENERIC-2"
       footprint={
         <footprint>
-          <smtpad pcbX={-0.75} pcbY={0} width={0.55} height={0.8} portHints={["pin1"]} />
-          <smtpad pcbX={0.75} pcbY={0} width={0.55} height={0.8} portHints={["pin2"]} />
+          <smtpad shape="rect" pcbX={-0.75} pcbY={0} width={0.55} height={0.8} portHints={["pin1"]} />
+          <smtpad shape="rect" pcbX={0.75} pcbY={0} width={0.55} height={0.8} portHints={["pin2"]} />
         </footprint>
       }
     />

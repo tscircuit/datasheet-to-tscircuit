@@ -384,7 +384,7 @@ function foundReferenceGraphPreflightError(failures: readonly FoundReferenceGrap
   throw new Error(
     "Find Reference Graphs marked crop(s) usable before their immutable source calibration was complete:\n" +
       `${diagnostics.join("\n")}\n` +
-      "Adjust each named crop to include the complete plot, time and voltage scales, scope controls, and its own caption. If the source figure itself lacks either numeric calibration, mark it fixture_reproducible:false. Create Comparison Graphs cannot repair a Find-stage crop.",
+      "Adjust each named crop to include the complete plot, time and voltage scales, scope controls, and its own caption. Do not change graph eligibility to bypass a crop correction; the server owns that decision after the correction budget. Create Comparison Graphs cannot repair a Find-stage crop.",
   )
 }
 
