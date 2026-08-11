@@ -268,6 +268,9 @@ export function validateGeneratedSource(source: string, kind: "component" | "app
   if (/placementDrcChecksDisabled|routingDisabled|ignore-placement-drc/i.test(source)) {
     throw new Error(`${kind} source disables a required server validation`)
   }
+  if (/\bas\s+(?:any|unknown)\b|:\s*any\b/.test(source)) {
+    throw new Error(`${kind} source uses an unsafe TypeScript escape hatch`)
+  }
   if (kind === "application" && !/\bfrom\s*["']\.\/component\.circuit(?:\.tsx)?["']/.test(source)) {
     throw new Error("application source must import ./component.circuit")
   }

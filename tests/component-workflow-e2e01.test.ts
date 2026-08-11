@@ -220,6 +220,29 @@ const component_source = `export default function Generic2() {
 }
 `
 
+const multi_footprint_component_source = `import type { ChipProps } from "tscircuit"
+
+const pinLabels = { pin1: "INPUT", pin2: "RETURN" } as const
+type Props = ChipProps<typeof pinLabels> & { footprintVariant?: "standard" | "wide" }
+
+export default function Generic2({ footprintVariant = "standard", ...props }: Props) {
+  const padX = footprintVariant === "wide" ? 1 : 0.75
+  return (
+    <chip
+      {...props}
+      manufacturerPartNumber="GENERIC-2"
+      pinLabels={pinLabels}
+      footprint={
+        <footprint>
+          <smtpad shape="rect" layer="top" pcbX={-padX} pcbY={0} width={0.55} height={0.8} portHints={["pin1"]} />
+          <smtpad shape="rect" layer="top" pcbX={padX} pcbY={0} width={0.55} height={0.8} portHints={["pin2"]} />
+        </footprint>
+      }
+    />
+  )
+}
+`
+
 const application_source = `import Generic2 from "./component.circuit"
 
 export default function InputBypass() {
@@ -455,9 +478,9 @@ function multiFootprintAgent(calls: string[]): AgentClient {
         await input.on_output("stdout", "fixture completed multi-footprint evidence extraction\n")
         return { attempts: 1, duration_ms: 1, output_tail: "" }
       }
-      if (input.phase_label.startsWith("Component source generation (")) {
+      if (input.phase_label === "Component source generation") {
         calls.push(input.phase_label)
-        await Bun.write(join(input.workspace, "index.circuit.tsx"), component_source)
+        await Bun.write(join(input.workspace, "index.circuit.tsx"), multi_footprint_component_source)
         await input.on_output("stdout", `fixture completed ${input.phase_label}\n`)
         return { attempts: 1, duration_ms: 1, output_tail: "" }
       }
@@ -476,6 +499,12 @@ class FakeTscircuitRunner implements ProcessRunner {
 
   async run(request: ProcessRunRequest): Promise<ProcessRunResult> {
     this.calls.push(request)
+    if (request.command[0] === "pdftotext") {
+      const output_path = request.command.at(-1)
+      if (!output_path) throw new Error("Fixture pdftotext command omitted its output path")
+      await Bun.write(output_path, "")
+      return { exit_code: 0, duration_ms: 1, output_tail: "" }
+    }
     if (request.command[0] === "pdftoppm") {
       const output_prefix = request.command.at(-1)
       if (!output_prefix) throw new Error("Fixture pdftoppm command omitted its output prefix")
@@ -743,8 +772,12 @@ test("COMPONENT_PIPELINE publishes every distinct physical footprint without cha
         ?.component_footprints?.footprints.find(({ footprint_id }) => footprint_id === "wide")?.circuit_json,
     ),
   ).toBe(JSON.stringify(wider_component_circuit_json))
-  expect(await Bun.file(join(job_dir, "component-variants", "standard.circuit.tsx")).exists()).toBe(true)
-  expect(await Bun.file(join(job_dir, "component-variants", "wide.circuit.tsx")).exists()).toBe(true)
+  expect(job_store.getJob("component_multi")?.component_code).toBe(multi_footprint_component_source)
+  expect(await readFile(join(job_dir, "component.circuit.tsx"), "utf8")).toBe(
+    multi_footprint_component_source,
+  )
+  expect(await Bun.file(join(job_dir, "component-variants", "standard.circuit.tsx")).exists()).toBe(false)
+  expect(await Bun.file(join(job_dir, "component-variants", "wide.circuit.tsx")).exists()).toBe(false)
   expect(await Bun.file(join(job_dir, "component-variants", "wide.circuit.json")).json()).toEqual(
     wider_component_circuit_json,
   )
@@ -754,16 +787,16 @@ test("COMPONENT_PIPELINE publishes every distinct physical footprint without cha
   })
   expect(
     process_runner.calls.some(
-      ({ command }) =>
-        command[1] === "build" && command[2] === "component-variant-candidates/wide.circuit.tsx",
+      ({ command }) => command[1] === "build" && command[2] === "component-variant-wide.circuit.tsx",
     ),
   ).toBe(true)
   expect(
     process_runner.calls.some(
-      ({ command }) => command[1] === "build" && command[2] === "wide-validation.circuit.tsx",
+      ({ command }) =>
+        command[1] === "build" && command[2] === "component-variant-wide-validation.circuit.tsx",
     ),
   ).toBe(true)
-  expect(agent_calls.filter((phase) => phase.startsWith("Component source generation ("))).toHaveLength(2)
+  expect(agent_calls.filter((phase) => phase === "Component source generation")).toHaveLength(1)
 })
 
 test("evidence correction repairs a retained agent-71-shaped candidate without re-extraction", async () => {
@@ -1046,6 +1079,12 @@ test("component workflow preserves missing-tsci failures and never invokes sourc
   const agent_calls: string[] = []
   const process_runner: ProcessRunner = {
     async run(request) {
+      if (request.command[0] === "pdftotext") {
+        const output_path = request.command.at(-1)
+        if (!output_path) throw new Error("Fixture pdftotext command omitted its output path")
+        await Bun.write(output_path, "")
+        return { exit_code: 0, duration_ms: 1, output_tail: "" }
+      }
       if (request.command[0] === "pdftoppm") {
         const output_prefix = request.command.at(-1)
         if (!output_prefix) throw new Error("Fixture pdftoppm command omitted its output prefix")

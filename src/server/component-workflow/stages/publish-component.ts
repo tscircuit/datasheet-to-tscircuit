@@ -1,10 +1,8 @@
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { PipelineError } from "../../pipeline"
 import {
-  componentCandidateRelativePath,
   componentPublishedCircuitJsonRelativePath,
-  componentPublishedSourceRelativePath,
   componentValidationResultRelativePath,
 } from "../component-footprint-artifacts"
 import {
@@ -46,10 +44,6 @@ export const publishComponentStage = defineComponentStage({
     const catalog = await readApprovedComponentFootprintCatalog(context.job_dir)
     const variant_publications = await Promise.all(
       catalog.footprints.map(async (footprint) => {
-        const source = await readFile(
-          join(context.job_dir, componentCandidateRelativePath(catalog, footprint)),
-          "utf8",
-        )
         const validation = await readCircuitValidationRecord(
           join(context.job_dir, componentValidationResultRelativePath(catalog, footprint)),
         )
@@ -58,9 +52,7 @@ export const publishComponentStage = defineComponentStage({
         }
         return {
           footprint,
-          source,
           circuit_json: validation.circuit_json,
-          source_path: join(context.job_dir, componentPublishedSourceRelativePath(footprint.footprint_id)),
           circuit_json_path: join(
             context.job_dir,
             componentPublishedCircuitJsonRelativePath(footprint.footprint_id),
@@ -69,14 +61,14 @@ export const publishComponentStage = defineComponentStage({
       }),
     )
     signal.throwIfAborted()
+    await rm(join(context.job_dir, "component-variants"), { recursive: true, force: true })
     await mkdir(join(context.job_dir, "component-variants"), { recursive: true })
     await Promise.all([
       Bun.write(component_path, component_code),
       writeJson(component_circuit_json_path, result.circuit_json),
-      ...variant_publications.flatMap((publication) => [
-        Bun.write(publication.source_path, publication.source),
+      ...variant_publications.map((publication) =>
         writeJson(publication.circuit_json_path, publication.circuit_json),
-      ]),
+      ),
     ])
     const preview_metadata = componentFootprintPreviewsFromCatalog(catalog)
     services.job_store.updateJob(context.job_id, {
@@ -93,7 +85,6 @@ export const publishComponentStage = defineComponentStage({
           return publication
             ? {
                 ...footprint,
-                component_code: publication.source,
                 circuit_json: publication.circuit_json,
               }
             : footprint
@@ -128,20 +119,14 @@ export const publishComponentStage = defineComponentStage({
           role: "validated_component",
         }),
         ...(await Promise.all(
-          variant_publications.flatMap((publication) => [
-            componentArtifact({
-              id: `validated_component_${publication.footprint.footprint_id}`,
-              path: publication.source_path,
-              media_type: "text/typescript",
-              role: "validated_component_variant",
-            }),
+          variant_publications.map((publication) =>
             componentArtifact({
               id: `validated_component_circuit_json_${publication.footprint.footprint_id}`,
               path: publication.circuit_json_path,
               media_type: "application/json",
               role: "validated_component_variant",
             }),
-          ]),
+          ),
         )),
       ],
     }

@@ -3,7 +3,12 @@ import { join } from "node:path"
 import type { ProcessRunner } from "../../infrastructure/process"
 import { decodeModelEvidencePng } from "../model-evidence-pages"
 import type { EligibleObservedReferenceChannel, ObservedReferenceGraph } from "../reference-graph-observation"
-import { divisionScaleCandidates, measurementCandidates, parseTesseractTsv } from "./ocr-extraction"
+import {
+  divisionScaleCandidates,
+  measurementCandidates,
+  parseTesseractTsv,
+  scopeControlDivisionScaleCandidates,
+} from "./ocr-extraction"
 import { ANCHOR_PIXEL_TOLERANCE, MAX_TSV_BYTES, OCR_DPI, OCR_SCALE, sha256 } from "./shared"
 import type { ReferenceDivisionScaleSource, ReferenceGridCalibrationSource, TesseractWord } from "./types"
 
@@ -31,6 +36,14 @@ export async function ocrScopePanels(input: {
   const horizontal_words = input.full_words.filter(
     ({ text, confidence }) => /^horizontal$/i.test(text) && confidence >= 35,
   )
+  const visible_time_measurements = measurementCandidates(input.full_words)
+    .filter(({ unit, confidence }) => unit === "s" && confidence >= 15)
+    .sort(
+      (left, right) =>
+        right.bbox.top - left.bbox.top ||
+        right.confidence - left.confidence ||
+        left.bbox.left - right.bbox.left,
+    )
   // Some scope screenshots render the gray "Horizontal" heading too faintly for
   // the full-crop PSM 11 pass, even though the scale values remain legible in a
   // focused PSM 6 pass. A single heading is the strongest locator. If it is
@@ -39,11 +52,14 @@ export async function ocrScopePanels(input: {
   // oversized crop containing neighboring plots), so never guess in that case.
   if (
     horizontal_words.length > 1 ||
-    (horizontal_words.length === 0 && input.render_width > MAX_RIGHT_EDGE_PANEL_FALLBACK_WIDTH)
+    (horizontal_words.length === 0 &&
+      visible_time_measurements.length === 0 &&
+      input.render_width > MAX_RIGHT_EDGE_PANEL_FALLBACK_WIDTH)
   ) {
     return undefined
   }
   const horizontal = horizontal_words[0]
+  const visible_time_measurement = visible_time_measurements[0]
   const traced_plot_right = input.graph.digitized_curve
     ? Math.max(
         input.graph.digitized_curve.x_axis.first.pixel,
@@ -55,22 +71,29 @@ export async function ocrScopePanels(input: {
       : input.plot_right_px * OCR_SCALE
   const panel_left = horizontal
     ? Math.max(0, Math.floor(horizontal.bbox.left - 24))
-    : Math.max(0, Math.min(input.render_width - 384, Math.floor(traced_plot_right - 24)))
-  const panel_top = horizontal ? Math.max(0, Math.floor(horizontal.bbox.top - 24)) : 0
+    : visible_time_measurement
+      ? Math.max(0, Math.floor(visible_time_measurement.bbox.left - 48))
+      : Math.max(0, Math.min(input.render_width - 384, Math.floor(traced_plot_right - 24)))
+  const panel_top = horizontal
+    ? Math.max(0, Math.floor(horizontal.bbox.top - 24))
+    : visible_time_measurement
+      ? Math.max(0, Math.floor(visible_time_measurement.bbox.top - 48))
+      : 0
+  const bottom_panel_top = Math.max(0, input.render_height - 420)
   const regions = [
     {
       name: "horizontal-panel",
       left: panel_left,
       top: panel_top,
-      width: 384,
-      height: 450,
+      width: visible_time_measurement ? 1_500 : 384,
+      height: visible_time_measurement ? 360 : 450,
     },
     {
       name: "channel-panel",
-      left: panel_left,
-      top: panel_top + 180,
-      width: 384,
-      height: 760,
+      left: visible_time_measurement ? 0 : panel_left,
+      top: visible_time_measurement ? bottom_panel_top : panel_top + 180,
+      width: visible_time_measurement ? input.render_width : 384,
+      height: visible_time_measurement ? input.render_height - bottom_panel_top : 760,
     },
   ].map((region) => ({
     ...region,
@@ -206,13 +229,20 @@ function neutralGridProfileInBand(input: {
       const maximum = Math.max(r, g, b)
       const minimum = Math.min(r, g, b)
       const average = (r + g + b) / 3
-      if (maximum - minimum <= 18 && average >= 75 && average <= 245) neutral += 1
+      // Scope grids are frequently blue-gray rather than mathematically gray.
+      // Their low chroma still distinguishes them from saturated waveform
+      // traces; regular-spacing validation below excludes isolated features.
+      if (maximum - minimum <= 55 && average >= 75 && average <= 245) neutral += 1
       sampled += 1
     }
     scored.push({ pixel, score: sampled === 0 ? 0 : neutral / sampled })
   }
   const max_score = Math.max(0, ...scored.map(({ score }) => score))
-  const threshold = Math.max(0.08, max_score * 0.34)
+  // A scope's dotted grid intentionally occupies only a small fraction of a
+  // full row/column. Do not let the solid trigger axes raise the threshold so
+  // far that every dotted division disappears; dominantGridSpacing still
+  // requires at least three regularly spaced lines before using the profile.
+  const threshold = Math.max(0.03, Math.min(0.07, max_score * 0.13))
   const clusters: Array<Array<{ pixel: number; score: number }>> = []
   for (const value of scored.filter(({ score }) => score >= threshold)) {
     const cluster = clusters.at(-1)
@@ -226,22 +256,64 @@ function neutralGridProfileInBand(input: {
 
 export function dominantGridSpacing(lines: readonly number[]): number | undefined {
   if (lines.length < 3) return undefined
-  const spacings = lines
-    .slice(1)
-    .map((line, index) => line - lines[index]!)
-    .filter((spacing) => spacing >= 8)
+  const nearby_clusters: number[][] = []
+  for (const line of [...lines].sort((left, right) => left - right)) {
+    const current = nearby_clusters.at(-1)
+    if (!current || line - current.at(-1)! > 12) nearby_clusters.push([line])
+    else current.push(line)
+  }
+  const grid_candidates = nearby_clusters.map((cluster) => {
+    const sorted = [...cluster].sort((left, right) => left - right)
+    const middle = Math.floor(sorted.length / 2)
+    return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!
+  })
+  if (grid_candidates.length < 3) return undefined
+  // Use every pair, not only adjacent candidates. Real scope captures add
+  // trace edges and marker strokes between true grid lines; an adjacent-only
+  // calculation can promote a repeated small artifact over the actual
+  // division spacing. A real grid contributes the same pair distance across
+  // the crop and wins this support count.
+  const spacings = grid_candidates.flatMap((line, index) =>
+    grid_candidates.slice(index + 1).flatMap((other) => {
+      const spacing = other - line
+      return spacing >= 8 ? [spacing] : []
+    }),
+  )
   if (spacings.length < 2) return undefined
+  const spacingTolerance = (spacing: number) => Math.max(1.5, Math.min(4, spacing * 0.015))
   const candidates = spacings.map((spacing) => ({
     spacing,
-    support: spacings.filter((other) => Math.abs(other - spacing) <= Math.max(1.5, spacing * 0.04)).length,
+    support: spacings.filter((other) => Math.abs(other - spacing) <= spacingTolerance(spacing)).length,
   }))
   candidates.sort((left, right) => right.support - left.support || left.spacing - right.spacing)
   const best = candidates[0]
   if (!best || best.support < 2) return undefined
   const supported = spacings.filter(
-    (spacing) => Math.abs(spacing - best.spacing) <= Math.max(1.5, best.spacing * 0.04),
+    (spacing) => Math.abs(spacing - best.spacing) <= spacingTolerance(best.spacing),
   )
   return supported.sort((left, right) => left - right)[Math.floor(supported.length / 2)]!
+}
+
+export function canonicalGridLineCenters(input: { lines: readonly number[]; spacing: number }): number[] {
+  const clusters: number[][] = []
+  const threshold = input.spacing * 0.2
+  for (const line of [...new Set(input.lines.filter(Number.isFinite))].sort((left, right) => left - right)) {
+    const current = clusters.at(-1)
+    if (!current || line - current.at(-1)! > threshold) clusters.push([line])
+    else current.push(line)
+  }
+  return clusters.map((cluster) => cluster.reduce((sum, value) => sum + value, 0) / cluster.length)
+}
+
+export function axisZeroReferencePixel(axis: {
+  first: { pixel: number; value: number }
+  second: { pixel: number; value: number }
+}): number | undefined {
+  const value_span = axis.second.value - axis.first.value
+  if (value_span === 0) return undefined
+  const zero_ratio = -axis.first.value / value_span
+  if (zero_ratio < 0 || zero_ratio > 1) return undefined
+  return axis.first.pixel + zero_ratio * (axis.second.pixel - axis.first.pixel)
 }
 
 export function dominantGrid(input: {
@@ -251,15 +323,19 @@ export function dominantGrid(input: {
 }): ReferenceGridCalibrationSource | undefined {
   const median_spacing_px = dominantGridSpacing(input.lines)
   if (median_spacing_px === undefined) return undefined
+  const line_pixels = canonicalGridLineCenters({
+    lines: input.lines,
+    spacing: median_spacing_px,
+  })
   const nearest = (anchor: number) =>
-    input.lines
+    line_pixels
       .map((line) => ({ line, error: Math.abs(line - anchor) }))
       .sort((left, right) => left.error - right.error)[0]!
   const first = nearest(input.first_anchor)
   const second = nearest(input.second_anchor)
   if (first.error > ANCHOR_PIXEL_TOLERANCE || second.error > ANCHOR_PIXEL_TOLERANCE) return undefined
   return {
-    line_pixels: [...input.lines],
+    line_pixels,
     median_spacing_px,
     first_anchor_line_pixel: first.line,
     second_anchor_line_pixel: second.line,
@@ -322,6 +398,181 @@ export function divisionScaleNearestTrace(input: {
     return undefined
   }
   return equally_local[0]!.candidate
+}
+
+function scopeColorDistance(
+  actual: readonly [number, number, number],
+  expected: { r: number; g: number; b: number },
+): number {
+  return Math.hypot(actual[0] - expected.r, actual[1] - expected.g, actual[2] - expected.b)
+}
+
+function scopeColorMatches(
+  actual: readonly [number, number, number],
+  expected: { r: number; g: number; b: number; tolerance: number },
+): boolean {
+  return (
+    Math.max(...actual) - Math.min(...actual) >= 40 &&
+    scopeColorDistance(actual, expected) <= Math.min(90, expected.tolerance)
+  )
+}
+
+/** Associates each compact channel V/div control with its colored channel badge. */
+export function scopeChannelControlDivisionScales(input: {
+  decoded: Awaited<ReturnType<typeof decodeModelEvidencePng>>
+  horizontal_words: readonly TesseractWord[]
+  channel_words: readonly TesseractWord[]
+  channels: readonly EligibleObservedReferenceChannel[]
+}): Array<{
+  channel_id: string
+  division_scale: ReferenceDivisionScaleSource
+}> {
+  const candidates = scopeControlDivisionScaleCandidates(input).filter(
+    ({ normalized_unit, normalization }) =>
+      normalized_unit === "V" && normalization?.algorithm === "scope_channel_control_implies_per_division_v1",
+  )
+  return input.channels.flatMap((channel) => {
+    const ranked = candidates
+      .map((candidate) => {
+        const left = Math.max(0, candidate.ocr_bbox_px.left - 360)
+        const right = Math.max(left, candidate.ocr_bbox_px.left - 12)
+        const top = Math.max(0, candidate.ocr_bbox_px.top - 90)
+        const bottom = Math.min(
+          input.decoded.height,
+          candidate.ocr_bbox_px.top + candidate.ocr_bbox_px.height + 90,
+        )
+        let matching_pixel_count = 0
+        for (let y = top; y < bottom; y += 2) {
+          for (let x = left; x < right; x += 2) {
+            if (scopeColorMatches(input.decoded.rgbAt(x, y), channel.digitized_curve.trace_color)) {
+              matching_pixel_count += 1
+            }
+          }
+        }
+        return { candidate, matching_pixel_count }
+      })
+      .sort(
+        (left, right) =>
+          right.matching_pixel_count - left.matching_pixel_count ||
+          left.candidate.ocr_bbox_px.left - right.candidate.ocr_bbox_px.left,
+      )
+    const best = ranked[0]
+    const next = ranked[1]
+    if (
+      !best ||
+      best.matching_pixel_count < 20 ||
+      (next && next.matching_pixel_count > best.matching_pixel_count * 0.75)
+    ) {
+      return []
+    }
+    return [{ channel_id: channel.channel_id, division_scale: best.candidate }]
+  })
+}
+
+/** Proves a colored left-edge channel marker aligned with a stable 0 V trace. */
+export function visibleScopeZeroMarker(input: {
+  decoded: Awaited<ReturnType<typeof decodeModelEvidencePng>>
+  graph: EligibleObservedReferenceChannel
+  zero_reference_pixel: number
+}):
+  | {
+      algorithm: "trace_color_left_edge_zero_marker_v1"
+      ocr_bbox_px: {
+        left: number
+        top: number
+        width: number
+        height: number
+      }
+      matching_pixel_count: number
+    }
+  | undefined {
+  const first_trace_x = Math.min(
+    input.graph.digitized_curve.x_axis.first.pixel,
+    ...input.graph.digitized_curve.points.map(({ pixel_x }) => pixel_x),
+  )
+  const search_right = Math.min(input.decoded.width, Math.max(1, Math.floor((first_trace_x - 2) * OCR_SCALE)))
+  const search_top = Math.max(0, Math.floor((input.zero_reference_pixel - 18) * OCR_SCALE))
+  const search_bottom = Math.min(
+    input.decoded.height,
+    Math.ceil((input.zero_reference_pixel + 18) * OCR_SCALE),
+  )
+  const search_height = search_bottom - search_top
+  if (search_right < 8 || search_height < 8) return undefined
+
+  const matched = new Uint8Array(search_right * search_height)
+  for (let y = search_top; y < search_bottom; y += 1) {
+    for (let x = 0; x < search_right; x += 1) {
+      if (scopeColorMatches(input.decoded.rgbAt(x, y), input.graph.digitized_curve.trace_color)) {
+        matched[(y - search_top) * search_right + x] = 1
+      }
+    }
+  }
+
+  const components: Array<{
+    left: number
+    top: number
+    right: number
+    bottom: number
+    matching_pixel_count: number
+  }> = []
+  for (let index = 0; index < matched.length; index += 1) {
+    if (matched[index] !== 1) continue
+    const queue = [index]
+    matched[index] = 2
+    let left = search_right
+    let right = 0
+    let top = search_bottom
+    let bottom = search_top
+    let matching_pixel_count = 0
+    for (let cursor = 0; cursor < queue.length; cursor += 1) {
+      const current = queue[cursor]!
+      const local_y = Math.floor(current / search_right)
+      const x = current - local_y * search_right
+      const y = local_y + search_top
+      left = Math.min(left, x)
+      right = Math.max(right, x)
+      top = Math.min(top, y)
+      bottom = Math.max(bottom, y)
+      matching_pixel_count += 1
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue
+          const next_x = x + dx
+          const next_local_y = local_y + dy
+          if (next_x < 0 || next_x >= search_right || next_local_y < 0 || next_local_y >= search_height) {
+            continue
+          }
+          const next = next_local_y * search_right + next_x
+          if (matched[next] !== 1) continue
+          matched[next] = 2
+          queue.push(next)
+        }
+      }
+    }
+    components.push({ left, top, right, bottom, matching_pixel_count })
+  }
+  const marker = components
+    .filter(
+      ({ left, top, right, bottom, matching_pixel_count }) =>
+        matching_pixel_count >= 30 &&
+        right - left + 1 >= 6 * OCR_SCALE &&
+        bottom - top + 1 >= 8 * OCR_SCALE &&
+        Math.abs((top + bottom) / (2 * OCR_SCALE) - input.zero_reference_pixel) <= 8,
+    )
+    .sort(
+      (left, right) => right.matching_pixel_count - left.matching_pixel_count || left.left - right.left,
+    )[0]
+  if (!marker) return undefined
+  return {
+    algorithm: "trace_color_left_edge_zero_marker_v1",
+    ocr_bbox_px: {
+      left: marker.left,
+      top: marker.top,
+      width: marker.right - marker.left + 1,
+      height: marker.bottom - marker.top + 1,
+    },
+    matching_pixel_count: marker.matching_pixel_count,
+  }
 }
 
 /**

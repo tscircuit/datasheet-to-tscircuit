@@ -3,10 +3,9 @@ import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { type AgentClient, runAgentArtifactStage } from "../infrastructure/agent"
 import { createStageWorkspace, promoteStageFile, readBoundedTextArtifact } from "../infrastructure/artifacts"
-import type { TypicalApplicationPlan } from "./application-plan"
-import { type ComponentFootprintVariant, createFootprintPlanFromEvidence } from "../component-evidence"
+import { createFootprintPlanFromEvidence, createTscircuitPinMappings } from "../component-evidence"
 import { createComponentSchematicPlan } from "../component-schematic-plan"
-import { componentCandidateRelativePath } from "./component-footprint-artifacts"
+import type { TypicalApplicationPlan } from "./application-plan"
 import {
   applicationEvidenceFilePath,
   type CommittedApplicationEvidenceSnapshot,
@@ -90,7 +89,6 @@ async function createSourceWorkspace(input: {
   files: Array<{ source: string; destination?: string; required?: boolean }>
   evidence_snapshot: CommittedEvidenceSnapshot
   instructions: string
-  component_variant?: ComponentFootprintVariant
 }) {
   const workspace = await createStageWorkspace({
     prefix: input.prefix,
@@ -98,22 +96,6 @@ async function createSourceWorkspace(input: {
   })
   try {
     await materializeCommittedEvidence(workspace.path, input.evidence_snapshot)
-    if (input.component_variant) {
-      await Promise.all([
-        Bun.write(
-          join(workspace.path, "component-evidence.json"),
-          `${JSON.stringify(input.component_variant.component_evidence, null, 2)}\n`,
-        ),
-        Bun.write(
-          join(workspace.path, "footprint-plan.json"),
-          `${JSON.stringify(createFootprintPlanFromEvidence(input.component_variant.component_evidence), null, 2)}\n`,
-        ),
-        Bun.write(
-          join(workspace.path, "component-schematic-plan.json"),
-          `${JSON.stringify(createComponentSchematicPlan(input.component_variant.component_evidence), null, 2)}\n`,
-        ),
-      ])
-    }
     await Bun.write(join(workspace.path, "AGENTS.md"), input.instructions)
     return workspace
   } catch (error) {
@@ -133,70 +115,119 @@ export async function generateComponentSource(input: {
 }) {
   const { snapshot } = await readApprovedComponentEvidenceBundle(input.job_dir)
   const catalog = parseApprovedFootprintCatalogSnapshot(snapshot)
-  let attempts = 0
-  let agent_duration_ms = 0
-  for (const footprint of catalog.footprints) {
-    const candidate_relative_path = componentCandidateRelativePath(catalog, footprint)
-    const attempt = await runAgentArtifactStage({
-      stage_id: input.feedback ? "repair_component" : "generate_component",
-      phase_label: `${input.feedback ? "Component source repair" : "Component source generation"}${catalog.footprints.length > 1 ? ` (${footprint.label})` : ""}`,
-      max_artifact_attempts: 2,
-      signal: input.signal,
-      use_openai: input.use_openai,
-      agent_client: input.agent_client,
-      create_workspace: () =>
-        createSourceWorkspace({
-          prefix: `component-source-${footprint.footprint_id}`,
-          files: [
-            ...PROJECT_FILES.map((file_name) => ({ source: join(input.job_dir, file_name) })),
-            {
-              source: join(input.job_dir, candidate_relative_path),
-              destination: "index.circuit.tsx",
-              required: Boolean(input.feedback),
+  const variant_plans = {
+    version: 1,
+    default_footprint_id: catalog.default_footprint_id,
+    footprints: catalog.footprints.map((footprint) => {
+      const tscircuit_pins = createTscircuitPinMappings(footprint.component_evidence)
+      const tscircuit_pin_number_by_physical_pin = Object.fromEntries(
+        tscircuit_pins.map(({ physical_pin, tscircuit_pin_number }) => [
+          physical_pin,
+          String(tscircuit_pin_number),
+        ]),
+      )
+      const footprint_plan = createFootprintPlanFromEvidence(footprint.component_evidence)
+      const schematic_plan = createComponentSchematicPlan(footprint.component_evidence)
+      const map_schematic_pins = (pins: string[]) =>
+        pins.map((pin) => tscircuit_pin_number_by_physical_pin[pin] ?? pin)
+      return {
+        footprint_id: footprint.footprint_id,
+        ordering_codes: footprint.ordering_codes,
+        tscircuit_pins,
+        footprint_plan,
+        tscircuit_footprint_plan: {
+          ...footprint_plan,
+          pads: footprint_plan.pads.map((pad) => {
+            if (pad.pin === null) return { ...pad, port_hints: [] }
+            const mapping = tscircuit_pins.find(({ physical_pin }) => physical_pin === pad.pin)
+            if (!mapping) throw new Error(`No tscircuit pin mapping exists for ${pad.pin}`)
+            return {
+              ...pad,
+              port_hints: [String(mapping.tscircuit_pin_number), mapping.physical_pin_hint],
+            }
+          }),
+        },
+        schematic_plan,
+        tscircuit_schematic_plan: {
+          ...schematic_plan,
+          schPinArrangement: {
+            leftSide: {
+              ...schematic_plan.schPinArrangement.leftSide,
+              pins: map_schematic_pins(schematic_plan.schPinArrangement.leftSide.pins),
             },
-          ],
-          evidence_snapshot: snapshot,
-          instructions: COMPONENT_SOURCE_STAGE_INSTRUCTIONS,
-          component_variant: footprint,
-        }),
-      build_prompt: (artifact_feedback) =>
-        componentPrompt({
-          feedback: [
-            `Target physical footprint: ${footprint.footprint_id} (${footprint.label}).`,
-            input.feedback,
-            artifact_feedback,
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
-        }),
-      heartbeat_paths: (workspace) => [join(workspace, "index.circuit.tsx")],
-      on_output: input.on_output,
-      rejection_debug: {
-        debug_dir: join(input.debug_dir, footprint.footprint_id),
-        files: ["index.circuit.tsx"],
-      },
-      validate: async (workspace) => {
-        const source = await readBoundedTextArtifact({
-          path: join(workspace, "index.circuit.tsx"),
-          max_bytes: 512 * 1024,
-        })
-        validateGeneratedSource(source, "component")
-        return source
-      },
-      promote: (workspace) =>
-        promoteStageFile({
-          workspace,
-          source: "index.circuit.tsx",
-          destination_root: input.job_dir,
-          destination: candidate_relative_path,
-          max_bytes: 512 * 1024,
-          signal: input.signal,
-        }),
-    })
-    attempts += attempt.attempts
-    agent_duration_ms += attempt.agent_duration_ms
+            rightSide: {
+              ...schematic_plan.schPinArrangement.rightSide,
+              pins: map_schematic_pins(schematic_plan.schPinArrangement.rightSide.pins),
+            },
+            topSide: {
+              ...schematic_plan.schPinArrangement.topSide,
+              pins: map_schematic_pins(schematic_plan.schPinArrangement.topSide.pins),
+            },
+            bottomSide: {
+              ...schematic_plan.schPinArrangement.bottomSide,
+              pins: map_schematic_pins(schematic_plan.schPinArrangement.bottomSide.pins),
+            },
+          },
+        },
+      }
+    }),
   }
-  return { attempts, agent_duration_ms }
+  const attempt = await runAgentArtifactStage({
+    stage_id: input.feedback ? "repair_component" : "generate_component",
+    phase_label: input.feedback ? "Component source repair" : "Component source generation",
+    max_artifact_attempts: 2,
+    signal: input.signal,
+    use_openai: input.use_openai,
+    agent_client: input.agent_client,
+    create_workspace: async () => {
+      const workspace = await createSourceWorkspace({
+        prefix: "component-source",
+        files: [
+          ...PROJECT_FILES.map((file_name) => ({ source: join(input.job_dir, file_name) })),
+          {
+            source: join(input.job_dir, "index.circuit.tsx"),
+            required: Boolean(input.feedback),
+          },
+        ],
+        evidence_snapshot: snapshot,
+        instructions: COMPONENT_SOURCE_STAGE_INSTRUCTIONS,
+      })
+      await Bun.write(
+        join(workspace.path, "component-footprint-plans.json"),
+        `${JSON.stringify(variant_plans, null, 2)}\n`,
+      )
+      return workspace
+    },
+    build_prompt: (artifact_feedback) =>
+      componentPrompt({
+        default_footprint_id: catalog.default_footprint_id,
+        footprint_ids: catalog.footprints.map(({ footprint_id }) => footprint_id),
+        feedback: [input.feedback, artifact_feedback].filter(Boolean).join("\n\n"),
+      }),
+    heartbeat_paths: (workspace) => [join(workspace, "index.circuit.tsx")],
+    on_output: input.on_output,
+    rejection_debug: {
+      debug_dir: input.debug_dir,
+      files: ["index.circuit.tsx"],
+    },
+    validate: async (workspace) => {
+      const source = await readBoundedTextArtifact({
+        path: join(workspace, "index.circuit.tsx"),
+        max_bytes: 512 * 1024,
+      })
+      validateGeneratedSource(source, "component")
+      return source
+    },
+    promote: (workspace) =>
+      promoteStageFile({
+        workspace,
+        source: "index.circuit.tsx",
+        destination_root: input.job_dir,
+        max_bytes: 512 * 1024,
+        signal: input.signal,
+      }),
+  })
+  return { attempts: attempt.attempts, agent_duration_ms: attempt.agent_duration_ms }
 }
 
 export async function generateApplicationSource(input: {

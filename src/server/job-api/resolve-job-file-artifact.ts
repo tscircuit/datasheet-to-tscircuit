@@ -7,7 +7,6 @@ import {
 } from "../component-workflow/application-evidence-commit"
 import { readCommittedEvidenceSnapshot } from "../component-workflow/evidence-commit"
 import { parseComponentFootprintCatalog } from "../component-evidence"
-import { componentPublishedSourceRelativePath } from "../component-workflow/component-footprint-artifacts"
 import { readModelPublication, readVerifiedPublicationArtifact } from "../modeling"
 
 interface JobFileMetadata {
@@ -333,16 +332,7 @@ export async function resolveJobFileArtifact(input: {
   let descriptor: JobFileMetadata
   let artifact_path: string | undefined
 
-  if (file_kind === "component_variant") {
-    descriptor = {
-      download_name: footprint_id ? `${footprint_id}.circuit.tsx` : "component-variant.circuit.tsx",
-      content_type: "text/typescript; charset=utf-8",
-    }
-    artifact_path =
-      footprint_id && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(footprint_id)
-        ? join(job_dir, componentPublishedSourceRelativePath(footprint_id))
-        : undefined
-  } else if (file_kind === "component_footprint_reference") {
+  if (file_kind === "component_footprint_reference") {
     descriptor = component_footprint_reference
     if (!footprint_id) return { status: "missing", download_name: descriptor.download_name }
     const committed_evidence = await readCommittedEvidenceSnapshot(job_dir)

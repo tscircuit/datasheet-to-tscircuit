@@ -6,6 +6,7 @@ import type { ModelInterface, ModelReferenceElectricalBinding } from "../../mode
 import type { TimeGraphDiscovery, TimeGraphTransientFixtureEvidence } from "../time-graph-hints"
 import {
   assertBindingMatchesPrintedFixture,
+  assertBindingMatchesVisibleScopeGraph,
   assertCurrentChannelsUseResolvedFixtures,
   assertPrintedFixtureEndpointsResolvable,
   FixtureEndpointResolutionError,
@@ -17,6 +18,12 @@ import type { ReferenceGraphArtifactPhase } from "./schema"
 function withoutComparisonState(graph: ObservedReferenceGraph): ObservedReferenceGraph {
   const { electrical_binding: _binding, channels: _channels, ...found } = graph
   return found
+}
+
+function hasNumericElapsedTimeCalibration(graph: ObservedReferenceGraph): boolean {
+  return /(?:^|\s)[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:fs|ps|ns|us|µs|μs|ms|s)(?:\s*\/\s*div(?:ision)?)?(?:\s|[.,;)]|$)/i.test(
+    graph.time_axis_evidence,
+  )
 }
 
 export function canonicalizeObservedGraphSource(input: {
@@ -45,19 +52,6 @@ export function canonicalizeObservedGraphSource(input: {
   const unique_fixture_evidence = [
     ...new Set(fixture_evidence.flatMap((evidence) => (evidence ? [JSON.stringify(evidence)] : []))),
   ]
-  if (
-    source_hints.length > 0 &&
-    (fixture_evidence.some((evidence) => evidence === null) || unique_fixture_evidence.length !== 1)
-  ) {
-    const without_binding = withoutComparisonState(graph)
-    return {
-      ...without_binding,
-      fixture_reproducible: false,
-      reason:
-        "Server-owned datasheet text does not prove one complete tscircuit-supported transient setup; an electrical fixture cannot be invented for this graph.",
-    }
-  }
-
   const printed_fixture_evidence =
     unique_fixture_evidence.length === 1
       ? (JSON.parse(unique_fixture_evidence[0]!) as TimeGraphTransientFixtureEvidence)
@@ -74,9 +68,20 @@ export function canonicalizeObservedGraphSource(input: {
 
   if (phase === "find") {
     const found = withoutComparisonState(graph)
-    const potentially_eligible = graph.response_quantity === "voltage" && graph.public_pin_observable
-    if (!potentially_eligible || !printed_fixture_evidence) {
+    const potentially_eligible =
+      graph.response_quantity === "voltage" &&
+      graph.public_pin_observable &&
+      (printed_fixture_evidence !== undefined || hasNumericElapsedTimeCalibration(graph))
+    if (!potentially_eligible) {
       return { ...found, fixture_reproducible: false }
+    }
+    if (!printed_fixture_evidence) {
+      return {
+        ...found,
+        fixture_reproducible: true,
+        reason:
+          "The source shows a public voltage waveform with numeric elapsed-time calibration; exact stimulus, response, and application binding are deferred to Create Comparison Graphs and must be proven from the plotted channels.",
+      }
     }
     if (!model_interface) {
       return {
@@ -192,14 +197,27 @@ export function canonicalizeObservedGraphSource(input: {
   }
 
   try {
-    assertBindingMatchesPrintedFixture({
-      graph: graph as ObservedReferenceGraph & {
-        electrical_binding: ModelReferenceElectricalBinding
-        channels: NonNullable<ObservedReferenceGraph["channels"]>
-      },
-      evidence: printed_fixture_evidence!,
-      model_interface,
-    })
+    const eligible_graph = graph as ObservedReferenceGraph & {
+      electrical_binding: ModelReferenceElectricalBinding
+      channels: NonNullable<ObservedReferenceGraph["channels"]>
+    }
+    if (printed_fixture_evidence) {
+      assertBindingMatchesPrintedFixture({
+        graph: eligible_graph,
+        evidence: printed_fixture_evidence,
+        model_interface,
+      })
+    } else {
+      if (!application_fixture) {
+        throw new Error(`Eligible graph ${graph.graph_id} requires application-fixture-contract.json`)
+      }
+      assertBindingMatchesVisibleScopeGraph({
+        graph: eligible_graph,
+        source_hints,
+        model_interface,
+        application_fixture,
+      })
+    }
   } catch (error) {
     if (error instanceof FixtureEndpointResolutionError) {
       const { electrical_binding: _unmappable_binding, ...without_binding } = graph

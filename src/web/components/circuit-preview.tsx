@@ -88,9 +88,7 @@ function ArtifactRunframe({
   const circuit_json = is_application
     ? job.typical_application_circuit_json
     : (selected_footprint?.circuit_json ?? job.circuit_json)
-  const code = is_application
-    ? job.typical_application_code
-    : (selected_footprint?.component_code ?? job.component_code)
+  const code = is_application ? job.typical_application_code : job.component_code
 
   if (!circuit_json) return <EmptyPreview job={job} artifact={artifact} />
   const has_pcb_artifact = circuit_json.some((element) => element.type.startsWith("pcb_"))
@@ -105,14 +103,7 @@ function ArtifactRunframe({
         circuitJson={circuit_json}
         code={code}
         showCodeTab={Boolean(code)}
-        codeTabContent={
-          <CodePanel
-            job={job}
-            artifact={artifact}
-            local_run_id={local_run_id}
-            footprint_id={is_application ? undefined : footprint_id}
-          />
-        }
+        codeTabContent={<CodePanel job={job} artifact={artifact} local_run_id={local_run_id} />}
         availableTabs={available_tabs}
         defaultActiveTab={active_tab}
         defaultTab={active_tab}

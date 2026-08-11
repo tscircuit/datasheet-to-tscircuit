@@ -29,10 +29,12 @@ citations; the server owns their rendering and binding.
 
 export const COMPONENT_SOURCE_STAGE_INSTRUCTIONS = `# Component source stage
 
-Work only inside this isolated directory. The JSON plans and reference images
-are immutable inputs. Write only index.circuit.tsx. Do not access a datasheet,
-run builds, install packages, or edit any input artifact. The server performs
-all builds, checks, rendering, and publication after this stage.
+Work only inside this isolated directory. The footprint catalog, JSON plans,
+and reference images are immutable inputs. Write only index.circuit.tsx. Export
+one component with an optional footprintVariant prop; do not create one source
+component per footprint. Do not access a datasheet, run builds, install
+packages, or edit any input artifact. The server instantiates and validates the
+same component once per catalog footprint after this stage.
 `
 
 export const APPLICATION_SOURCE_STAGE_INSTRUCTIONS = `# Application source stage

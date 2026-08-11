@@ -114,7 +114,7 @@ export async function findPriorReferenceObservationCandidates(input: {
     entries
       .filter((entry) => entry.isDirectory() && entry.name !== input.current_invocation_id)
       .map(async (entry): Promise<PriorObservationCandidate | undefined> => {
-        const observation_path = join(attempts_dir, entry.name, "model-reference-observation.json")
+        const observation_path = join(attempts_dir, entry.name, "found-reference-observation.json")
         try {
           const metadata = await stat(observation_path)
           return {
@@ -379,7 +379,7 @@ export async function findReferenceGraphs(input: {
       return observation
     },
     promote: async (_workspace, observation) => {
-      await writeJson(join(attempt_dir, "model-reference-observation.json"), observation)
+      await writeJson(join(attempt_dir, "found-reference-observation.json"), observation)
     },
   })
   assertObserverFoundEligibleTimeDomainGraph(observer.value)

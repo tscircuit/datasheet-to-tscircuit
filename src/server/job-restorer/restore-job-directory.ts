@@ -8,10 +8,7 @@ import {
   readCommittedApplicationEvidenceSnapshot,
 } from "../component-workflow/application-evidence-commit"
 import { readCommittedEvidenceSnapshot } from "../component-workflow/evidence-commit"
-import {
-  componentPublishedCircuitJsonRelativePath,
-  componentPublishedSourceRelativePath,
-} from "../component-workflow/component-footprint-artifacts"
+import { componentPublishedCircuitJsonRelativePath } from "../component-workflow/component-footprint-artifacts"
 import {
   componentFootprintPreviewsFromCatalog,
   parseApprovedFootprintCatalogSnapshot,
@@ -218,16 +215,10 @@ export async function restoreJobDirectory(input: {
         const metadata = componentFootprintPreviewsFromCatalog(catalog)
         const footprints = await Promise.all(
           metadata.footprints.map(async (footprint) => {
-            const [source, raw_circuit_json] = await Promise.all([
-              readFile(
-                join(input.job_dir, componentPublishedSourceRelativePath(footprint.footprint_id)),
-                "utf8",
-              ).catch(() => undefined),
-              readFile(
-                join(input.job_dir, componentPublishedCircuitJsonRelativePath(footprint.footprint_id)),
-                "utf8",
-              ).catch(() => undefined),
-            ])
+            const raw_circuit_json = await readFile(
+              join(input.job_dir, componentPublishedCircuitJsonRelativePath(footprint.footprint_id)),
+              "utf8",
+            ).catch(() => undefined)
             let restored_circuit_json: unknown
             if (raw_circuit_json) {
               try {
@@ -237,7 +228,6 @@ export async function restoreJobDirectory(input: {
               }
             }
             const is_default = footprint.footprint_id === metadata.default_footprint_id
-            const variant_source = source ?? (is_default ? component_code : undefined)
             const variant_circuit_json = isCircuitElementArray(restored_circuit_json)
               ? restored_circuit_json
               : is_default
@@ -245,7 +235,6 @@ export async function restoreJobDirectory(input: {
                 : undefined
             return {
               ...footprint,
-              ...(variant_source ? { component_code: variant_source } : {}),
               ...(variant_circuit_json ? { circuit_json: variant_circuit_json } : {}),
             }
           }),

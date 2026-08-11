@@ -148,7 +148,6 @@ export async function deleteJob(job_id: string): Promise<void> {
 
 export type JobFileKind =
   | "component"
-  | "component_variant"
   | "typical_application"
   | "log"
   | "component_evidence"

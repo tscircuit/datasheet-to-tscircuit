@@ -10,10 +10,12 @@ import {
   divisionScaleCandidates,
   measurementCandidates,
   parseTesseractTsv,
+  scopeControlDivisionScaleCandidates,
   tesseractVersion,
 } from "./ocr-extraction"
 import { extractPdfTextBBox, figureIdentityFromPdfText } from "./pdf-extraction"
 import {
+  canonicalGridLineCenters,
   dominantGridSpacing,
   neutralGridProfileForCrop,
   ocrScopePanels,
@@ -56,13 +58,7 @@ function recommendedGridAnchorPixels({
   axis: "x" | "y"
 }): { minimum_value_pixel: number; maximum_value_pixel: number } | undefined {
   if (spacing === undefined || lines.length < 2) return undefined
-  const clustered: number[][] = []
-  for (const line of uniqueSortedNumbers(lines)) {
-    const current = clustered.at(-1)
-    if (!current || line - current.at(-1)! > spacing * 0.2) clustered.push([line])
-    else current.push(line)
-  }
-  const centers = clustered.map((cluster) => cluster.reduce((sum, value) => sum + value, 0) / cluster.length)
+  const centers = canonicalGridLineCenters({ lines, spacing })
   const tolerance = Math.max(2, spacing * 0.08)
   const runs: number[][] = []
   let current_run: number[] = []
@@ -279,9 +275,14 @@ export async function analyzeReferenceGraphPreflight(input: {
     input.signal.throwIfAborted()
     const horizontal_scales = divisionScaleCandidates(panels?.horizontal_words ?? [])
     const channel_scales = divisionScaleCandidates(panels?.channel_words ?? [])
-    const division_scales = [...full_scales, ...horizontal_scales, ...channel_scales]
+    const scope_control_scales = scopeControlDivisionScaleCandidates({
+      horizontal_words: panels?.horizontal_words ?? [],
+      channel_words: panels?.channel_words ?? [],
+    })
+    const division_scales = [...full_scales, ...horizontal_scales, ...channel_scales, ...scope_control_scales]
     let selected_time_scale =
-      uniqueDivisionScale(horizontal_scales, "s") ?? uniqueDivisionScale(full_scales, "s")
+      uniqueDivisionScale([...horizontal_scales, ...scope_control_scales], "s") ??
+      uniqueDivisionScale(full_scales, "s")
     selected_time_scale = recoverMissingTimeDivisionPrefix(
       selected_time_scale,
       panels?.horizontal_words ?? [],

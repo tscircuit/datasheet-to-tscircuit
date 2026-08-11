@@ -98,7 +98,6 @@ export interface ComponentFootprintPreview {
   package_name: string
   package_code?: string
   pin_count: number
-  component_code?: string
   circuit_json?: AnyCircuitElement[]
 }
 

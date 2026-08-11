@@ -11,6 +11,8 @@ import {
 } from "@/server/model-workflow/reference-graph-axis-proof"
 import { divisionScaleCandidates } from "@/server/model-workflow/reference-graph-axis-proof/ocr-extraction"
 import {
+  axisZeroReferencePixel,
+  dominantGrid,
   divisionScaleNearestTrace,
   recoverMissingTimeDivisionPrefix,
   uniqueDivisionScale,
@@ -27,6 +29,31 @@ const archived_run93_pdf = join(
   ".runtime/jobs/ca181c1a-27ee-4013-beb9-683c7c985fc0/spice/datasheet.pdf",
 )
 const testWithArchivedRun93 = existsSync(archived_run93_pdf) ? test : test.skip
+
+test("uses canonical raster-grid centers consistently between preflight and final proof", () => {
+  const grid = dominantGrid({
+    lines: [91.6667, 181.6667, 271.6667, 451.3333, 541, 546.3333, 557.3333, 631, 640],
+    first_anchor: 635.5,
+    second_anchor: 271.6667,
+  })
+  expect(grid?.first_anchor_line_pixel).toBeCloseTo(635.5)
+  expect(grid?.second_anchor_line_pixel).toBeCloseTo(271.6667)
+})
+
+test("derives a visible scope channel zero independently of waveform edge state", () => {
+  expect(
+    axisZeroReferencePixel({
+      first: { pixel: 361.3333, value: 0 },
+      second: { pixel: 91.6667, value: 6 },
+    }),
+  ).toBeCloseTo(361.3333)
+  expect(
+    axisZeroReferencePixel({
+      first: { pixel: 500, value: -2 },
+      second: { pixel: 300, value: 2 },
+    }),
+  ).toBe(400)
+})
 
 const canonical_run93_crop = {
   page: 25,

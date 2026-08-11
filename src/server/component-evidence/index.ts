@@ -17,6 +17,12 @@ export { getComponentEvidenceBlockingReasons } from "./get-component-evidence-bl
 export { getFootprintEvidenceErrors } from "./get-footprint-evidence-errors"
 export { getPinoutEvidenceErrors } from "./get-pinout-evidence-errors"
 export { parseComponentEvidence } from "./parse-component-evidence"
+export {
+  createTscircuitPinMappings,
+  physicalPinFromHints,
+  physicalPinHint,
+} from "./tscircuit-pin-mapping"
+export type { TscircuitPinMapping } from "./tscircuit-pin-mapping"
 export type {
   ComponentEvidence,
   DrawingOrientation,

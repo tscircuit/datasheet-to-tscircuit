@@ -37,6 +37,10 @@ import {
 import { evidencePrompt } from "../prompts"
 import { collectJobProvenance } from "../provenance"
 import {
+  discoverFootprintLandPatterns,
+  getMissingLandPatternHints,
+} from "../footprint-land-pattern-inventory"
+import {
   appendJobLog,
   componentFootprintPreviewsFromCatalog,
   componentArtifact,
@@ -93,6 +97,22 @@ export const extractEvidenceStage = defineComponentStage({
         `source ${provenance.source_commit}, workflow ${provenance.workflow_source_sha256}, ` +
         `evidence contract ${provenance.evidence_contract_sha256}.\n`,
     )
+    const footprint_hints = await discoverFootprintLandPatterns({
+      datasheet_path: join(context.job_dir, "datasheet.pdf"),
+      debug_dir: join(debug_dir, "land-pattern-inventory"),
+      process_runner: services.process_runner,
+      signal,
+      on_output: (stream, message) =>
+        appendJobLog(services.job_store, context.job_id, stream, message).catch(() => undefined),
+    })
+    if (footprint_hints.length > 0) {
+      await appendJobLog(
+        services.job_store,
+        context.job_id,
+        "system",
+        `Server inventory found ${footprint_hints.length} coded PCB land-pattern package(s): ${footprint_hints.map(({ package_code }) => package_code).join(", ")}.\n`,
+      )
+    }
     const extension = join(import.meta.dir, "../../infrastructure/agent/image-read-extension.ts")
     let attempt: AgentArtifactAttempt<ExtractedEvidence>
     let committed_evidence_dir: string | undefined
@@ -123,7 +143,11 @@ export const extractEvidenceStage = defineComponentStage({
           return workspace
         },
         build_prompt: (feedback) =>
-          evidencePrompt({ additional_instructions: context.additional_instructions, feedback }),
+          evidencePrompt({
+            additional_instructions: context.additional_instructions,
+            footprint_hints,
+            feedback,
+          }),
         heartbeat_paths: (workspace) => [
           join(workspace, "component-evidence.json"),
           join(workspace, "component-footprint-catalog.json"),
@@ -167,6 +191,20 @@ export const extractEvidenceStage = defineComponentStage({
                   component_evidence: parseComponentEvidence(canonicalization.value),
                 })
               })()
+          const missing_land_patterns = getMissingLandPatternHints({
+            catalog: component_footprint_catalog,
+            hints: footprint_hints,
+          })
+          if (missing_land_patterns.length > 0) {
+            throw new Error(
+              `Catalog omits server-discovered PCB land-pattern packages: ${missing_land_patterns
+                .map(
+                  ({ package_code, page, pin_count }) =>
+                    `${package_code} (PDF page ${page}, ${pin_count} pins)`,
+                )
+                .join(", ")}`,
+            )
+          }
           const materialized = await materializeComponentFootprintCatalogImages({
             workspace,
             component_footprint_catalog,

@@ -13,7 +13,7 @@ import {
 } from "./component-validation"
 import {
   componentBuildResultRelativePath,
-  componentCandidateRelativePath,
+  componentBuildSourceRelativePath,
   componentValidationResultRelativePath,
 } from "./component-footprint-artifacts"
 import {
@@ -25,10 +25,13 @@ import {
 
 export interface ComponentFootprintBuild {
   footprint_id: string
-  source_relative_path: string
   build_result_relative_path: string
   validation_result_relative_path: string
   build: CircuitBuildRecord
+}
+
+function componentVariantFixtureSource(footprint_id: string): string {
+  return `import Component from "./index.circuit"\n\nexport default function ComponentVariantFixture() {\n  return <Component name="U1" footprintVariant=${JSON.stringify(footprint_id)} />\n}\n`
 }
 
 export async function buildComponentFootprintCandidates(input: {
@@ -43,18 +46,23 @@ export async function buildComponentFootprintCandidates(input: {
   const catalog = await readApprovedComponentFootprintCatalog(input.job_dir)
   const builds: ComponentFootprintBuild[] = []
   for (const footprint of catalog.footprints) {
-    const source_relative_path = componentCandidateRelativePath(catalog, footprint)
+    const source_relative_path = componentBuildSourceRelativePath(catalog, footprint)
+    if (footprint.footprint_id !== catalog.default_footprint_id) {
+      await Bun.write(
+        join(input.job_dir, source_relative_path),
+        componentVariantFixtureSource(footprint.footprint_id),
+      )
+    }
     const build_result_relative_path = componentBuildResultRelativePath(catalog, footprint)
     const validation_result_relative_path = componentValidationResultRelativePath(catalog, footprint)
     const build = await buildComponentCandidate({
       ...input,
       source_relative_path,
-      output_stem: footprint.footprint_id === catalog.default_footprint_id ? "index" : footprint.footprint_id,
+      output_stem: source_relative_path.replace(/\.circuit\.tsx$/, ""),
       build_result_relative_path,
     })
     builds.push({
       footprint_id: footprint.footprint_id,
-      source_relative_path,
       build_result_relative_path,
       validation_result_relative_path,
       build,
@@ -70,7 +78,6 @@ export async function readComponentFootprintBuilds(job_dir: string): Promise<Com
       const build_result_relative_path = componentBuildResultRelativePath(catalog, footprint)
       return {
         footprint_id: footprint.footprint_id,
-        source_relative_path: componentCandidateRelativePath(catalog, footprint),
         build_result_relative_path,
         validation_result_relative_path: componentValidationResultRelativePath(catalog, footprint),
         build: await readCircuitBuildRecord(join(job_dir, build_result_relative_path)),
@@ -92,7 +99,6 @@ export async function validateComponentFootprintCandidates(input: {
   const base_previews = componentFootprintPreviewsFromCatalog(catalog)
   const validations: Array<{
     footprint_id: string
-    source: string
     result: CircuitValidationRecord
   }> = []
   for (const footprint of catalog.footprints) {
@@ -113,7 +119,6 @@ export async function validateComponentFootprintCandidates(input: {
     })
     validations.push({
       footprint_id: footprint.footprint_id,
-      source: await readFile(join(input.job_dir, candidate.source_relative_path), "utf8"),
       result,
     })
   }
@@ -130,6 +135,7 @@ export async function validateComponentFootprintCandidates(input: {
     circuit_json: default_validation.result.circuit_json,
   }
   await writeJson(join(input.job_dir, "component-validation.json"), summary)
+  const component_source = await readFile(join(input.job_dir, "index.circuit.tsx"), "utf8")
   const previews: ComponentFootprintPreviews = {
     ...base_previews,
     footprints: base_previews.footprints.map((footprint) => {
@@ -137,13 +143,12 @@ export async function validateComponentFootprintCandidates(input: {
       if (!validation) return footprint
       return {
         ...footprint,
-        component_code: validation.source,
         circuit_json: validation.result.circuit_json,
       }
     }),
   }
   input.job_store.updateJob(input.job_id, {
-    component_code: default_validation.source,
+    component_code: component_source,
     circuit_json: default_validation.result.circuit_json,
     component_footprints: previews,
   })

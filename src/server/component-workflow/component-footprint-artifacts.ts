@@ -1,17 +1,13 @@
 import { join } from "node:path"
 import type { ComponentFootprintCatalog, ComponentFootprintVariant } from "../component-evidence"
 
-export function componentCandidateRelativePath(
+export function componentBuildSourceRelativePath(
   catalog: ComponentFootprintCatalog,
   footprint: ComponentFootprintVariant,
 ): string {
   return footprint.footprint_id === catalog.default_footprint_id
     ? "index.circuit.tsx"
-    : join("component-variant-candidates", `${footprint.footprint_id}.circuit.tsx`)
-}
-
-export function componentPublishedSourceRelativePath(footprint_id: string): string {
-  return join("component-variants", `${footprint_id}.circuit.tsx`)
+    : `component-variant-${footprint.footprint_id}.circuit.tsx`
 }
 
 export function componentPublishedCircuitJsonRelativePath(footprint_id: string): string {
