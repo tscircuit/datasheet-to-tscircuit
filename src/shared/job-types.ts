@@ -187,6 +187,7 @@ export type ModelRunStatus =
   | "cancelling"
   | "cancelled"
   | "complete"
+  | "unsupported"
   | "timed_out"
   | "failed"
 
@@ -294,6 +295,7 @@ export type ModelProgressPhase =
   | "finalizing"
   | "validating"
   | "complete"
+  | "unsupported"
   | "timed_out"
   | "failed"
   | "cancelled"

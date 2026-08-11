@@ -71,6 +71,21 @@ function footprintObservationFingerprint(input: { manifest: EvidenceImageManifes
   })
 }
 
+function extractedFootprintGeometryFingerprint(evidence: ReturnType<typeof parseComponentEvidence>): string {
+  return observationFingerprint(
+    evidence.footprint.pads.map(({ pin, kind, x, y, width, height, hole_width, hole_height }) => ({
+      pin,
+      kind,
+      x,
+      y,
+      width,
+      height,
+      hole_width: hole_width ?? null,
+      hole_height: hole_height ?? null,
+    })),
+  )
+}
+
 export const extractEvidenceStage = defineComponentStage({
   id: "extract_evidence",
   depends_on: [],
@@ -117,7 +132,11 @@ export const extractEvidenceStage = defineComponentStage({
     let attempt: AgentArtifactAttempt<ExtractedEvidence>
     let committed_evidence_dir: string | undefined
     let footprint_observation_cache:
-      | { fingerprint: string; observation: FootprintGeometryObservation }
+      | {
+          fingerprint: string
+          observation: FootprintGeometryObservation
+          rejected_extractor_geometry_fingerprint?: string
+        }
       | undefined
     try {
       await Bun.write(join(context.job_dir, "EVIDENCE-SCHEMA.md"), COMPONENT_EVIDENCE_GUIDE)
@@ -246,7 +265,23 @@ export const extractEvidenceStage = defineComponentStage({
           const footprint_fingerprint = footprintObservationFingerprint({
             manifest: materialized.manifest,
           })
-          if (footprint_observation_cache?.fingerprint !== footprint_fingerprint) {
+          const extractor_geometry_fingerprint = extractedFootprintGeometryFingerprint(component_evidence)
+          const reviewer_should_be_resampled =
+            footprint_observation_cache?.fingerprint === footprint_fingerprint &&
+            footprint_observation_cache.rejected_extractor_geometry_fingerprint ===
+              extractor_geometry_fingerprint
+          if (
+            footprint_observation_cache?.fingerprint !== footprint_fingerprint ||
+            reviewer_should_be_resampled
+          ) {
+            if (reviewer_should_be_resampled) {
+              await appendJobLog(
+                services.job_store,
+                context.job_id,
+                "system",
+                `Extractor retained geometry ${extractor_geometry_fingerprint}; requesting a fresh independent footprint observation instead of reusing the disputed review.\n`,
+              ).catch(() => undefined)
+            }
             footprint_observation_cache = {
               fingerprint: footprint_fingerprint,
               observation: await observeFootprintGeometry({
@@ -281,6 +316,8 @@ export const extractEvidenceStage = defineComponentStage({
               observation: footprint_observation_cache.observation,
             })
           } catch (error) {
+            footprint_observation_cache.rejected_extractor_geometry_fingerprint =
+              extractor_geometry_fingerprint
             verification_errors.push(error instanceof Error ? error : new Error(String(error)))
           }
           if (verification_errors.length > 0) {

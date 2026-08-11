@@ -20,10 +20,41 @@ function withoutComparisonState(graph: ObservedReferenceGraph): ObservedReferenc
   return found
 }
 
+const SOURCE_CALIBRATION_INELIGIBILITY_PREFIX =
+  "Server-owned source preflight retained this graph as reference-only after the crop correction budget was exhausted:"
+
+export function sourceCalibrationIneligibilityReason(errors: readonly string[]): string {
+  return `${SOURCE_CALIBRATION_INELIGIBILITY_PREFIX} ${errors.join("; ")}`
+}
+
+function isSourceCalibrationIneligible(graph: ObservedReferenceGraph): boolean {
+  return !graph.fixture_reproducible && graph.reason.startsWith(SOURCE_CALIBRATION_INELIGIBILITY_PREFIX)
+}
+
 function hasNumericElapsedTimeCalibration(graph: ObservedReferenceGraph): boolean {
   return /(?:^|\s)[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:fs|ps|ns|us|µs|μs|ms|s)(?:\s*\/\s*div(?:ision)?)?(?:\s|[.,;)]|$)/i.test(
     graph.time_axis_evidence,
   )
+}
+
+function describesAutonomousSwitchingWaveform(input: {
+  graph: ObservedReferenceGraph
+  source_hints: TimeGraphDiscovery["hints"]
+}): boolean {
+  if (input.source_hints.some(({ transient_fixture_evidence }) => transient_fixture_evidence !== null)) {
+    return false
+  }
+  const source_text = [
+    input.graph.locator,
+    ...input.source_hints.flatMap(
+      ({ reason, fixture_evidence_context, summary_fixture_evidence_context }) => [
+        reason,
+        fixture_evidence_context,
+        summary_fixture_evidence_context ?? "",
+      ],
+    ),
+  ].join(" ")
+  return /\bswitching\s+waveforms?\b/i.test(source_text)
 }
 
 export function canonicalizeObservedGraphSource(input: {
@@ -32,8 +63,18 @@ export function canonicalizeObservedGraphSource(input: {
   model_interface?: ModelInterface
   application_fixture?: ApplicationFixtureContract
   phase?: ReferenceGraphArtifactPhase
+  preserve_find_ineligibility?: boolean
+  preserve_source_ineligibility?: boolean
 }): ObservedReferenceGraph {
-  const { graph, source_hints, model_interface, application_fixture, phase = "comparison" } = input
+  const {
+    graph,
+    source_hints,
+    model_interface,
+    application_fixture,
+    phase = "comparison",
+    preserve_find_ineligibility = false,
+    preserve_source_ineligibility = false,
+  } = input
   const unsupported_conditions = [
     ...new Set(source_hints.flatMap(({ unsupported_fixture_conditions }) => unsupported_fixture_conditions)),
   ]
@@ -64,6 +105,26 @@ export function canonicalizeObservedGraphSource(input: {
       reason:
         "The printed elapsed-time waveform has no changing public-pin stimulus. The current tscircuit model runtime forbids autonomous time-driven behavior and cannot reproduce internal switching waveforms from a steady fixture.",
     }
+  }
+
+  if (describesAutonomousSwitchingWaveform({ graph, source_hints })) {
+    return {
+      ...withoutComparisonState(graph),
+      fixture_reproducible: false,
+      reason:
+        "The printed switching waveform has no source-grounded changing public-pin stimulus. A numeric scope timebase does not make internally generated switching reproducible by the causal tscircuit model.",
+    }
+  }
+
+  // A canonical Find artifact has already passed the server-owned source
+  // checks. Preserve a graph that preflight retained as reference-only after
+  // exhausting crop corrections; electrical reproducibility alone cannot
+  // restore missing immutable-source calibration.
+  if (
+    (phase === "find" && preserve_find_ineligibility && !graph.fixture_reproducible) ||
+    (preserve_source_ineligibility && isSourceCalibrationIneligible(graph))
+  ) {
+    return withoutComparisonState(graph)
   }
 
   if (phase === "find") {

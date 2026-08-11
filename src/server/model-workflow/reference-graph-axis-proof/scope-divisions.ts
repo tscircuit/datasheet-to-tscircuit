@@ -13,6 +13,17 @@ import { ANCHOR_PIXEL_TOLERANCE, MAX_TSV_BYTES, OCR_DPI, OCR_SCALE, sha256 } fro
 import type { ReferenceDivisionScaleSource, ReferenceGridCalibrationSource, TesseractWord } from "./types"
 
 const MAX_RIGHT_EDGE_PANEL_FALLBACK_WIDTH = 1_024 * OCR_SCALE
+const MIN_RIGHT_EDGE_CONTROL_STRIP_WIDTH = 80 * OCR_SCALE
+
+export function hasRightEdgeScopeControlStrip(input: {
+  render_width: number
+  plot_right_px: number | undefined
+}): boolean {
+  return (
+    input.plot_right_px !== undefined &&
+    input.render_width - input.plot_right_px * OCR_SCALE >= MIN_RIGHT_EDGE_CONTROL_STRIP_WIDTH
+  )
+}
 
 export async function ocrScopePanels(input: {
   graph: Pick<ObservedReferenceGraph, "graph_id" | "page" | "crop"> &
@@ -21,6 +32,7 @@ export async function ocrScopePanels(input: {
   render_width: number
   render_height: number
   plot_right_px?: number
+  prefer_right_edge_panel?: boolean
   workspace: string
   process_runner: ProcessRunner
   signal: AbortSignal
@@ -69,14 +81,24 @@ export async function ocrScopePanels(input: {
     : input.plot_right_px === undefined
       ? input.render_width - 360
       : input.plot_right_px * OCR_SCALE
+  // Printed tick labels and experiment captions are not scope controls. When
+  // the deterministic grid leaves a physical control strip at its right edge,
+  // keep focused OCR inside that strip. Only compact captures whose plot fills
+  // the crop use a measurement-local fallback.
+  const right_edge_control_strip = hasRightEdgeScopeControlStrip({
+    render_width: input.render_width,
+    plot_right_px: traced_plot_right / OCR_SCALE,
+  })
+  const measurement_locates_compact_controls =
+    visible_time_measurement !== undefined && !input.prefer_right_edge_panel && !right_edge_control_strip
   const panel_left = horizontal
     ? Math.max(0, Math.floor(horizontal.bbox.left - 24))
-    : visible_time_measurement
+    : measurement_locates_compact_controls
       ? Math.max(0, Math.floor(visible_time_measurement.bbox.left - 48))
       : Math.max(0, Math.min(input.render_width - 384, Math.floor(traced_plot_right - 24)))
   const panel_top = horizontal
     ? Math.max(0, Math.floor(horizontal.bbox.top - 24))
-    : visible_time_measurement
+    : measurement_locates_compact_controls
       ? Math.max(0, Math.floor(visible_time_measurement.bbox.top - 48))
       : 0
   const bottom_panel_top = Math.max(0, input.render_height - 420)
@@ -85,16 +107,27 @@ export async function ocrScopePanels(input: {
       name: "horizontal-panel",
       left: panel_left,
       top: panel_top,
-      width: visible_time_measurement ? 1_500 : 384,
-      height: visible_time_measurement ? 360 : 450,
+      width: measurement_locates_compact_controls ? 1_500 : 384,
+      height: measurement_locates_compact_controls ? 360 : 450,
     },
     {
       name: "channel-panel",
-      left: visible_time_measurement ? 0 : panel_left,
-      top: visible_time_measurement ? bottom_panel_top : panel_top + 180,
-      width: visible_time_measurement ? input.render_width : 384,
-      height: visible_time_measurement ? input.render_height - bottom_panel_top : 760,
+      left: measurement_locates_compact_controls ? 0 : panel_left,
+      top: measurement_locates_compact_controls ? bottom_panel_top : panel_top + 180,
+      width: measurement_locates_compact_controls ? input.render_width : 384,
+      height: measurement_locates_compact_controls ? input.render_height - bottom_panel_top : 760,
     },
+    ...(measurement_locates_compact_controls
+      ? [
+          {
+            name: "plot-control-panel",
+            left: Math.max(0, Math.min(input.render_width - 384, Math.floor(traced_plot_right - 24))),
+            top: 0,
+            width: 384,
+            height: Math.min(1_210, input.render_height),
+          },
+        ]
+      : []),
   ].map((region) => ({
     ...region,
     width: Math.min(region.width, input.render_width - region.left),
@@ -169,6 +202,30 @@ export async function ocrScopePanels(input: {
   }
 }
 
+export function preferredTimeDivisionScale(input: {
+  full_candidates: readonly ReferenceDivisionScaleSource[]
+  horizontal_candidates: readonly ReferenceDivisionScaleSource[]
+  channel_candidates: readonly ReferenceDivisionScaleSource[]
+  scope_control_candidates: readonly ReferenceDivisionScaleSource[]
+}): ReferenceDivisionScaleSource | undefined {
+  // A printed value that explicitly says "/div" is the scope timebase. Compact
+  // control panels can also contain cursor/readout values such as "500 ps";
+  // those are useful only when the crop has no explicit division label.
+  const printed_divisions = [
+    ...input.horizontal_candidates,
+    ...input.channel_candidates,
+    ...input.full_candidates,
+  ].filter(({ raw_text }) => /\/\s*div(?:ision)?/i.test(raw_text))
+  return (
+    uniqueDivisionScale(printed_divisions, "s") ??
+    uniqueDivisionScale(
+      [...input.horizontal_candidates, ...input.channel_candidates, ...input.scope_control_candidates],
+      "s",
+    ) ??
+    uniqueDivisionScale(input.full_candidates, "s")
+  )
+}
+
 export function neutralGridProfile(input: {
   decoded: Awaited<ReturnType<typeof decodeModelEvidencePng>>
   axis: "x" | "y"
@@ -216,6 +273,33 @@ function neutralGridProfileInBand(input: {
   cross_min: number
   cross_max: number
 }): number[] {
+  const strict_profile = neutralGridProfileWithColorTolerance({
+    ...input,
+    maximum_chroma: 18,
+    minimum_score: 0.08,
+    relative_score: 0.34,
+    maximum_score: Number.POSITIVE_INFINITY,
+  })
+  if (dominantGridSpacing(strict_profile) !== undefined) return strict_profile
+  return neutralGridProfileWithColorTolerance({
+    ...input,
+    maximum_chroma: 55,
+    minimum_score: 0.03,
+    relative_score: 0.13,
+    maximum_score: 0.07,
+  })
+}
+
+function neutralGridProfileWithColorTolerance(input: {
+  decoded: Awaited<ReturnType<typeof decodeModelEvidencePng>>
+  axis: "x" | "y"
+  cross_min: number
+  cross_max: number
+  maximum_chroma: number
+  minimum_score: number
+  relative_score: number
+  maximum_score: number
+}): number[] {
   const axis_limit = input.axis === "x" ? input.decoded.width : input.decoded.height
   const axis_min = 0
   const axis_max = axis_limit - 1
@@ -232,17 +316,16 @@ function neutralGridProfileInBand(input: {
       // Scope grids are frequently blue-gray rather than mathematically gray.
       // Their low chroma still distinguishes them from saturated waveform
       // traces; regular-spacing validation below excludes isolated features.
-      if (maximum - minimum <= 55 && average >= 75 && average <= 245) neutral += 1
+      if (maximum - minimum <= input.maximum_chroma && average >= 75 && average <= 245) neutral += 1
       sampled += 1
     }
     scored.push({ pixel, score: sampled === 0 ? 0 : neutral / sampled })
   }
   const max_score = Math.max(0, ...scored.map(({ score }) => score))
-  // A scope's dotted grid intentionally occupies only a small fraction of a
-  // full row/column. Do not let the solid trigger axes raise the threshold so
-  // far that every dotted division disappears; dominantGridSpacing still
-  // requires at least three regularly spaced lines before using the profile.
-  const threshold = Math.max(0.03, Math.min(0.07, max_score * 0.13))
+  const threshold = Math.max(
+    input.minimum_score,
+    Math.min(input.maximum_score, max_score * input.relative_score),
+  )
   const clusters: Array<Array<{ pixel: number; score: number }>> = []
   for (const value of scored.filter(({ score }) => score >= threshold)) {
     const cluster = clusters.at(-1)
@@ -295,14 +378,29 @@ export function dominantGridSpacing(lines: readonly number[]): number | undefine
 }
 
 export function canonicalGridLineCenters(input: { lines: readonly number[]; spacing: number }): number[] {
+  const unique_lines = [...new Set(input.lines.filter(Number.isFinite))].sort((left, right) => left - right)
+  const support_tolerance = Math.max(2, Math.min(4, input.spacing * 0.08))
+  const supported_lines = unique_lines.filter((line) =>
+    unique_lines.some(
+      (other) => other !== line && Math.abs(Math.abs(other - line) - input.spacing) <= support_tolerance,
+    ),
+  )
+  const candidate_lines = supported_lines.length >= 3 ? supported_lines : unique_lines
   const clusters: number[][] = []
+  // First reject strokes with no grid-period neighbor, then combine the
+  // anti-aliased edges of each supported line. Filtering first prevents a
+  // nearby waveform edge from pulling a real grid center away from the plot.
   const threshold = input.spacing * 0.2
-  for (const line of [...new Set(input.lines.filter(Number.isFinite))].sort((left, right) => left - right)) {
+  for (const line of candidate_lines) {
     const current = clusters.at(-1)
     if (!current || line - current.at(-1)! > threshold) clusters.push([line])
     else current.push(line)
   }
-  return clusters.map((cluster) => cluster.reduce((sum, value) => sum + value, 0) / cluster.length)
+  return clusters.map((cluster) => {
+    const sorted = [...cluster].sort((left, right) => left - right)
+    const middle = Math.floor(sorted.length / 2)
+    return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!
+  })
 }
 
 export function axisZeroReferencePixel(axis: {

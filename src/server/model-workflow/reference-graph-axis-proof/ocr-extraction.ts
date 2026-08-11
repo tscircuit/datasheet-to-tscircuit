@@ -55,6 +55,10 @@ function parseDivisionScale(
     .replace(/v{2,}/gi, "v")
     // Another common anti-aliased V artifact is "m\V/div".
     .replace(/\\(?=v)/gi, "")
+    // The slash in a compact scope label is sometimes rasterized as a narrow
+    // `i` or `l` (for example `2 Vidiv`). This sequence is not a valid unit in
+    // its own right, so it is safe to normalize only between V/S and `div`.
+    .replace(/(?<=[sv])[il](?=div$)/i, "/")
     // On compact oscilloscope panels, Tesseract commonly reads the micro glyph
     // in "us/div" as a lowercase y. Y is not a valid SI prefix, so this
     // normalization is unambiguous when it occurs immediately before s/div.
@@ -121,6 +125,10 @@ function parseMeasurement(raw_text: string): Pick<MeasurementCandidate, "unit" |
   const normalized = raw_text
     .normalize("NFKC")
     .replace(/[−–—]/g, "-")
+    // Colored scope-control text is rasterized differently across Poppler and
+    // Tesseract versions. In particular, Docker's OCR commonly reads a
+    // saturated V glyph as the visually similar yen sign.
+    .replace(/¥/g, "v")
     .replace(/\s+/g, "")
     // Focused scope OCR often retains a border or trigger glyph immediately
     // beside an otherwise exact control value, for example "__(200ns".

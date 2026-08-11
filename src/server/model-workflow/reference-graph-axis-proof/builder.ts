@@ -28,6 +28,7 @@ import {
   divisionScaleNearestTrace,
   neutralGridProfile,
   ocrScopePanels,
+  preferredTimeDivisionScale,
   recoverMissingTimeDivisionPrefix,
   relativeScaleAgreement,
   scopeChannelControlDivisionScales,
@@ -336,14 +337,22 @@ async function proveGraphAxis(input: {
       ...channel_division_candidates,
       ...scope_control_candidates,
     ]
-    // Prefer semantically localized scope panels. A unique scale visible in
-    // the exact canonical crop remains valid when a tight crop includes the
-    // printed value but clips the faint panel heading used for focused OCR.
-    // Ambiguous full-crop values still fail closed.
-    time_scale =
-      uniqueDivisionScale([...horizontal_division_candidates, ...scope_control_candidates], "s") ??
-      uniqueDivisionScale(full_division_candidates, "s")
+    time_scale = preferredTimeDivisionScale({
+      full_candidates: full_division_candidates,
+      horizontal_candidates: horizontal_division_candidates,
+      channel_candidates: channel_division_candidates,
+      scope_control_candidates,
+    })
     time_scale = recoverMissingTimeDivisionPrefix(time_scale, panels?.horizontal_words ?? [])
+    if (explicit_time && time_scale && !/\/\s*div(?:ision)?/i.test(time_scale.raw_text)) {
+      time_scale = undefined
+    }
+    // Preflight and final verification operate on the same immutable crop.
+    // Reuse the preflight-selected scale so a noisier focused OCR pass cannot
+    // reinterpret a cursor readout as the scope timebase for that same crop.
+    if (analysis?.selected_time_scale) {
+      time_scale = structuredClone(analysis.selected_time_scale)
+    }
     voltage_scale =
       divisionScaleNearestTrace({
         candidates: [

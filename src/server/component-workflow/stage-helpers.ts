@@ -14,6 +14,7 @@ import { type ComponentSchematicPlan, createComponentSchematicPlan } from "../co
 import type { FootprintPlan } from "../job-artifact-validator"
 import type { JobStore } from "../job-store"
 import { createPipelineArtifact, type PipelineArtifact } from "../pipeline"
+import { getComponentSourceStructureErrors } from "./component-source-validation"
 import {
   applicationTargetIdentityFromEvidence,
   parseTypicalApplicationPlan,
@@ -273,5 +274,11 @@ export function validateGeneratedSource(source: string, kind: "component" | "app
   }
   if (kind === "application" && !/\bfrom\s*["']\.\/component\.circuit(?:\.tsx)?["']/.test(source)) {
     throw new Error("application source must import ./component.circuit")
+  }
+  if (kind === "component") {
+    const structure_errors = getComponentSourceStructureErrors(source)
+    if (structure_errors.length > 0) {
+      throw new Error(structure_errors.join("\n"))
+    }
   }
 }

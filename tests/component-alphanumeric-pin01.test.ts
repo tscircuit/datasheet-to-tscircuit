@@ -121,3 +121,32 @@ test("generated sources reject unsafe TypeScript escape hatches", () => {
     /unsafe TypeScript escape hatch/,
   )
 })
+
+test("generated component sources require JSX footprint port binding", () => {
+  expect(() =>
+    validateGeneratedSource(
+      `const variants = { qfn: { footprint: [{ type: "pcb_smtpad", portHints: ["1"] }] } }
+       export default function Part() { return <chip footprint={variants.qfn.footprint} /> }`,
+      "component",
+    ),
+  ).toThrow(/passing raw pad arrays.*does not bind pads to ports/)
+
+  expect(() =>
+    validateGeneratedSource(
+      `export default function Part() {
+         return <chip footprint={<footprint><smtpad pcbX={0} pcbY={0} width={1} height={1} /></footprint>} />
+       }`,
+      "component",
+    ),
+  ).toThrow(/without portHints/)
+
+  expect(() =>
+    validateGeneratedSource(
+      `const pads = [{ x: 0, y: 0, portHints: ["1"] }]
+       export default function Part() {
+         return <chip footprint={<footprint>{pads.map((pad) => <smtpad pcbX={pad.x} pcbY={pad.y} width={1} height={1} portHints={pad.portHints} />)}</footprint>} />
+       }`,
+      "component",
+    ),
+  ).not.toThrow()
+})

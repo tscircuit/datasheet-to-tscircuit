@@ -31,6 +31,7 @@ import {
   buildReferenceGraphObserverPrompt,
   eligibleObservedGraphs,
   foundObservedGraphs,
+  parseCanonicalFoundReferenceGraphObservation,
   parseCanonicalReferenceGraphObservation,
   parseFoundReferenceGraphObservation,
   parseReferenceGraphObservation,
@@ -40,6 +41,7 @@ import {
   verifyCharacterizationGraphEvidence,
   verifyReferenceGraphObservationPixels,
 } from "../src/server/model-workflow/reference-graph-observation"
+import { sourceCalibrationIneligibilityReason } from "../src/server/model-workflow/reference-graph-observation/source-canonicalization"
 import {
   assertFoundReferenceGraphCaptions,
   assertReferenceGraphObservationVerified,
@@ -536,6 +538,61 @@ test("Find Reference Graphs retains a numerically calibrated public scope captur
   expect(retained.graphs[0]?.reason).toContain("binding are deferred")
 })
 
+test("Find Reference Graphs excludes autonomous switching when the source has no transient receipt", () => {
+  const switching_discovery: TimeGraphDiscovery = {
+    version: 1,
+    source_pdf_sha256,
+    page_count: 24,
+    hints: [
+      {
+        hint_id: "time_graph_001",
+        page: 24,
+        figure: "Figure 10-16",
+        reason: "Figure 10-16. Switching Waveforms, Buck-Boost Operation",
+        operating_condition_evidence: "VI = 3.3 V, VO = 3.3 V, MODE = Low",
+        fixture_evidence_context: "VI = 3.3 V, VO = 3.3 V, MODE = Low",
+        summary_fixture_evidence_context: "Switching Waveforms, Buck-Boost Operation",
+        condition_conflicts: [],
+        graph_local_conditions: { method: "graph_local_fixture_conditions_v1", conditions: [] },
+        unsupported_fixture_conditions: [],
+        transient_fixture_evidence: null,
+      },
+    ],
+  }
+  const retained = parseFoundReferenceGraphObservation(
+    {
+      version: 1,
+      source_pdf_sha256,
+      reviewed_hints: [
+        {
+          hint_id: "time_graph_001",
+          disposition: "graph",
+          graph_id: "switching_waveform",
+          reason: "Visible scope capture.",
+        },
+      ],
+      graphs: [
+        {
+          graph_id: "switching_waveform",
+          page: 24,
+          locator: "Figure 10-16. Switching Waveforms, Buck-Boost Operation",
+          x_axis: "time",
+          time_axis_evidence: "Horizontal 20 us/div",
+          response_quantity: "voltage",
+          public_pin_observable: true,
+          fixture_reproducible: true,
+          reason: "Public signals are visible.",
+          crop: { page: 24, render_dpi: 200, x_px: 10, y_px: 10, width_px: 500, height_px: 400 },
+        },
+      ],
+    },
+    switching_discovery,
+  )
+
+  expect(foundObservedGraphs(retained)).toEqual([])
+  expect(retained.graphs[0]?.reason).toContain("no source-grounded changing public-pin stimulus")
+})
+
 test("Find Reference Graphs keeps symbolic timing diagrams ineligible without a numeric time scale", () => {
   const symbolic_discovery: TimeGraphDiscovery = {
     ...discovery,
@@ -628,6 +685,41 @@ test("cannot dismiss a source-proven public graph as fixture-ineligible", () => 
   )
 })
 
+test("canonical Find output preserves server-owned calibration ineligibility", () => {
+  const value = validObservationValue()
+  const graph = value.graphs[0] as Partial<(typeof value.graphs)[number]>
+  graph.fixture_reproducible = false
+  graph.reason = sourceCalibrationIneligibilityReason([
+    "the crop has no unambiguous printed time calibration",
+  ])
+  delete graph.electrical_binding
+  delete graph.channels
+
+  const parsed = parseCanonicalFoundReferenceGraphObservation(value, discovery, model_interface)
+
+  expect(parsed.graphs[0]?.fixture_reproducible).toBe(false)
+  expect(foundObservedGraphs(parsed)).toEqual([])
+})
+
+test("canonical comparison output preserves Find-stage source calibration ineligibility", () => {
+  const value = validObservationValue()
+  const graph = value.graphs[0] as Partial<(typeof value.graphs)[number]>
+  graph.fixture_reproducible = false
+  graph.reason = sourceCalibrationIneligibilityReason([
+    "the crop has no unambiguous printed time calibration",
+  ])
+  delete graph.electrical_binding
+  delete graph.channels
+
+  const parsed = parseCanonicalReferenceGraphObservation(value, discovery, model_interface)
+
+  expect(parsed.graphs[0]?.fixture_reproducible).toBe(false)
+  expect(eligibleObservedGraphs(parsed)).toEqual([])
+  expect(() => parseReferenceGraphObservation(value, discovery, model_interface)).toThrow(
+    /cannot be marked fixture_reproducible:false/,
+  )
+})
+
 test("reference observer contract publishes exact graph keys and actionable unknown-field errors", () => {
   const prompt = buildReferenceGraphObserverPrompt()
   expect(prompt).not.toContain("figure_10_21")
@@ -696,6 +788,15 @@ test("reference observation rejects traced pixels before the zero-time axis anch
   expect(() => parseReferenceGraphObservation(value, discovery, model_interface)).toThrow(
     /points cannot contain negative elapsed time derived from the pixel-axis calibration/,
   )
+})
+
+test("reference observation normalizes subpixel zero-time grid quantization", () => {
+  const value = validObservationValue()
+  const curve = value.graphs[0]!.channels![0]!.digitized_curve
+  curve.x_axis.first.pixel = 10.5
+
+  const parsed = parseReferenceGraphObservation(value, discovery, model_interface)
+  expect(parsed.graphs[0]!.channels![0]!.digitized_curve.points[0]!.x).toBe(0)
 })
 
 test("reference observation reports the exact unsampled trace interval", () => {

@@ -125,7 +125,10 @@ tscircuit_pins exactly: use pinLabels key pin<tscircuit_pin_number>, use the
 tscircuit_schematic_plan, and copy each tscircuit_footprint_plan pad's
 port_hints verbatim. This preserves alphanumeric ball names without invalid
 keys such as pinA1 and without confusing a physical ball with a functional
-label. Type reusable props with ChipProps plus footprintVariant; do not use any,
+label. Render the selected plan through a <footprint> containing <smtpad> and
+<platedhole> JSX elements whose portHints props are copied from port_hints.
+Never pass the raw pad-plan array directly to the chip footprint prop: raw pad
+objects bypass tscircuit's JSX port binding. Type reusable props with ChipProps plus footprintVariant; do not use any,
 as any, as unknown, or an untyped index signature.
 The server performs all builds and checks after this stage.
 ${input.feedback ? `\nThe last server build was rejected. Correct every item:\n${boundedFeedback(input.feedback)}\n` : ""}`

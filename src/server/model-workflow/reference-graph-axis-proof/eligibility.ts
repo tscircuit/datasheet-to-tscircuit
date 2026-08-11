@@ -14,6 +14,7 @@ import type {
   VisibleZeroExplicitTimeScopeVoltageReferenceGraphAxisCalibrationReceipt,
   VisibleZeroScopeDivisionReferenceGraphAxisCalibrationReceipt,
 } from "./types"
+import { elapsedTimeAtPixel } from "../reference-graph-observation/schema"
 
 function applyServerOwnedScopeCalibration(
   graph: ReturnType<typeof eligibleObservedGraphs>[number],
@@ -28,19 +29,20 @@ function applyServerOwnedScopeCalibration(
   const canonical = structuredClone(graph)
   const x_first_pixel = receipt.x_axis.grid.first_anchor_line_pixel
   const x_second_pixel = receipt.x_axis.grid.second_anchor_line_pixel
-  const secondsAtPixel = (pixel: number) => (pixel - x_first_pixel) * receipt.x_axis.source_seconds_per_pixel
   const x_first_value = 0
-  const x_second_value = secondsAtPixel(x_second_pixel)
+  const x_second_value = (x_second_pixel - x_first_pixel) * receipt.x_axis.source_seconds_per_pixel
   if (!(x_second_value > x_first_value)) {
     throw new Error(`Verified scope graph ${graph.graph_id} has an invalid source-owned axis orientation`)
   }
+  const x_axis = {
+    scale: "linear" as const,
+    first: { pixel: x_first_pixel, value: x_first_value },
+    second: { pixel: x_second_pixel, value: x_second_value },
+  }
+  const secondsAtPixel = (pixel: number) => elapsedTimeAtPixel(x_axis, pixel)
 
   for (const plotted_channel of canonical.channels) {
-    plotted_channel.digitized_curve.x_axis = {
-      scale: "linear",
-      first: { pixel: x_first_pixel, value: x_first_value },
-      second: { pixel: x_second_pixel, value: x_second_value },
-    }
+    plotted_channel.digitized_curve.x_axis = structuredClone(x_axis)
     plotted_channel.digitized_curve.x_range = {
       min: x_first_value,
       max: x_second_value,

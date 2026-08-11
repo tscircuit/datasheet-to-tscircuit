@@ -216,7 +216,18 @@ const footprint_geometry_review = {
 }
 
 const component_source = `export default function Generic2() {
-  return <chip name="U1" manufacturerPartNumber="GENERIC-2" />
+  return (
+    <chip
+      name="U1"
+      manufacturerPartNumber="GENERIC-2"
+      footprint={
+        <footprint>
+          <smtpad pcbX={-0.75} pcbY={0} width={0.55} height={0.8} portHints={["pin1"]} />
+          <smtpad pcbX={0.75} pcbY={0} width={0.55} height={0.8} portHints={["pin2"]} />
+        </footprint>
+      }
+    />
+  )
 }
 `
 

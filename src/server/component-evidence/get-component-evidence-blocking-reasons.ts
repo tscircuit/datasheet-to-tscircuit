@@ -41,7 +41,11 @@ export function getComponentEvidenceBlockingReasons(evidence: ComponentEvidence)
     if (pad.pin === null) continue
     const pad_pin = normalizePin(pad.pin)
     padded_pins.add(pad_pin)
-    if (!pin_numbers.has(pad_pin)) errors.push(`footprint pad references unknown electrical pin ${pad.pin}`)
+    if (!pin_numbers.has(pad_pin)) {
+      errors.push(
+        `footprint pad references unknown electrical pin ${pad.pin}; electrically bonded copper, including exposed or thermal pads, must reuse its documented physical pin number, while pin:null is reserved for copper proven to be mechanically present and electrically unassigned`,
+      )
+    }
   }
   for (const pin of evidence.pinout.pins) {
     if (!padded_pins.has(normalizePin(pin.number))) {

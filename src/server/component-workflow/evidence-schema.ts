@@ -213,7 +213,12 @@ allowed for pad geometry only when the same PDF page has a medium- or
 high-confidence pdf_visual footprint citation anchoring the derivation.
 
 For every catalog entry, resolve an exact orderable part/package. Record every
-electrical pin and every copper pad. Coordinates are millimeters in PCB-top view. Never substitute a
+electrical pin and every physical copper area exactly once. Distinct copper pads
+may share one physical electrical pin. An exposed or thermal pad that the
+datasheet bonds to an existing pin must reuse that documented physical pin
+number; do not invent names such as "thermal-pad". Use null only when the copper
+is proven to be mechanically present and electrically unassigned. Coordinates
+are millimeters in PCB-top view. Never substitute a
 package outline, bottom view, or stencil aperture for a copper land pattern. If
 a material fact is ambiguous, use status "unresolved" and explain it instead of
 guessing.
