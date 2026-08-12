@@ -267,6 +267,9 @@ bare external terminal per outgoing signal (for example SCL, SDA, and ALERT), an
 never reuse the same bare endpoint on different nodes. Inventory every visible
 switch contact. An SPDT symbol has one common and two throws on three distinct
 nodes; open contacts do not merge the load and charger branches.
+Every resistor, capacitor, inductor, ferrite, and diode must contribute exactly
+two distinct connected component.port endpoints. Never omit a terminal merely
+because its wire joins a common rail such as GND.
 Before returning a documented plan, cross-check the complete datasheet pin table.
 Account for every electrically connectable U1 pin exactly once in connections and
 leave pins explicitly marked no-connect unwired. Spell every U1 endpoint with its

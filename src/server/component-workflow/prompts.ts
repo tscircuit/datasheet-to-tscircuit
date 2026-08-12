@@ -1,5 +1,5 @@
-import type { TypicalApplicationPlan } from "./application-plan"
 import { applicationSourceNetName } from "./application-endpoint"
+import type { TypicalApplicationPlan } from "./application-plan"
 
 function boundedFeedback(value: string): string {
   const max_characters = 14_000
@@ -146,7 +146,6 @@ export function applicationPrompt(input: { plan: TypicalApplicationPlan; feedbac
     else source_net_mappings.push({ identity, source_name })
   }
   for (const connection of input.plan.connections) {
-    add_source_net_mapping(connection.net)
     for (const endpoint of connection.pins) {
       if (!endpoint.includes(".")) add_source_net_mapping(endpoint)
     }
@@ -177,6 +176,9 @@ part, and every connection inside it. Do not use a fragment or return U1 alone.
 In a connection, a bare endpoint such as VIN or GND is the external net
 identity: connect the listed component ports to its mapped source net below. Do
 not instantiate a pseudo-component or standalone <netlabel> for a bare endpoint.
+The connection.net field is only the documented grouping label for that node;
+never emit it as a TSX net unless the same identity is explicitly listed as a
+bare endpoint in that connection's pins array.
 Use the exact source-net mapping below. The left side is the immutable semantic
 identity from the plan; the right side is its tscircuit-safe TSX spelling. Never
 substitute the semantic spelling when the mapping differs. When one connection
