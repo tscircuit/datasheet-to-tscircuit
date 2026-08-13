@@ -15,3 +15,14 @@ export function executableApplicationPassiveType(kind: string): ExecutableApplic
   if (normalized.includes("diode")) return "diode"
   return undefined
 }
+
+export function tscircuitApplicationPassiveValue(value: string): string | undefined {
+  const normalized = value
+    .trim()
+    .replace(/\s+/g, "")
+    .replace(/[µμ]/g, "u")
+    .replace(/ohms?|Ω/gi, "")
+  return /^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?[pnumkKMG]?(?:[FfHh])?$/.test(normalized)
+    ? normalized
+    : undefined
+}

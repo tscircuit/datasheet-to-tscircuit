@@ -24,6 +24,7 @@ export async function getJobFile(request_url: URL, context: JobApiContext): Prom
       job_id,
       file_kind,
       footprint_id: request_url.searchParams.get("footprint_id") ?? undefined,
+      application_id: request_url.searchParams.get("application_id") ?? undefined,
     })
   } catch (error) {
     console.error("[job-artifact] reader_failed", {

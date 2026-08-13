@@ -122,6 +122,18 @@ test("generated sources reject unsafe TypeScript escape hatches", () => {
   )
 })
 
+test("generated application sources require tscircuit traces", () => {
+  expect(() =>
+    validateGeneratedSource(
+      `import Part from "./component.circuit"
+       export default function Application() {
+         return <board><Part name="U1" /><connection net="VCC" pins={["U1.VCC", "VCC"]} /></board>
+       }`,
+      "application",
+    ),
+  ).toThrow(/express electrical connections with <trace/)
+})
+
 test("generated component sources require JSX footprint port binding", () => {
   expect(() =>
     validateGeneratedSource(
