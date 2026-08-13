@@ -26,6 +26,7 @@ import {
 import {
   type ModelFitParameterRange,
   type ModelParameterSearchResult,
+  modelFitSeriesKey,
   replaceModelFitParameters,
   scoreModelFitValidation,
   searchModelParameters,
@@ -388,11 +389,19 @@ async function runProductionParameterFit(input: {
   )
   const artifact_directory = await mkdtemp(resolve(input.workspace, ".candidate-fit-"))
   const original_source = checked.generated.source
+  const response_series = new Set(
+    plan.cases.flatMap((validation_case) =>
+      validation_case.observations
+        .filter(({ role }) => role !== "stimulus")
+        .map(({ id }) => modelFitSeriesKey(validation_case.id, id)),
+    ),
+  )
   try {
     const result = await searchModelParameters({
       source: original_source,
       ranges: input.parameters,
       max_evaluations: input.max_evaluations,
+      selection: "balanced_non_regression",
       signal: input.signal,
       evaluate: async (model_source) => {
         const validation = await runSpiceValidation({
@@ -406,7 +415,7 @@ async function runProductionParameterFit(input: {
           ngspice: executeLocalNgspice,
           ngspice_path: input.ngspice_path,
         })
-        return scoreModelFitValidation(validation)
+        return scoreModelFitValidation(validation, { included_series: response_series })
       },
     })
     const best_source = replaceModelFitParameters(original_source, result.best.values)
@@ -592,8 +601,8 @@ export function createModelCandidateFileTools(
     name: "check_model_candidate",
     label: "check_model_candidate",
     description:
-      "Statically validate model.lib and model-card.md against the server-owned model contract. Simulation is performed later by the standalone tscircuit stages.",
-    promptSnippet: "Check the current model's static contract and artifact integrity",
+      "Validate model.lib and model-card.md against the server-owned contract. When model-training-plan.json is present, also run its public-only ngspice and tscircuit-viewer fixtures and return bounded public-sample metrics and residuals. This never runs or exposes authoritative held-out or causality validation.",
+    promptSnippet: "Check static integrity and the server-owned public training fixtures",
     promptGuidelines: [
       "After writing model.lib and model-card.md, call check_model_candidate and correct any failed diagnostic before finishing.",
     ],

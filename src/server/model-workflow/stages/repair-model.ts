@@ -14,6 +14,7 @@ import {
 import { type CandidateValidationResult, validateCandidate } from "../candidate-validation"
 import { hasRepairCandidateBudget } from "../repair-budget"
 import { generateRepairCandidate, type StoredRepairCandidate } from "../repair-candidate"
+import { modelFitSeriesKey } from "../model-parameter-fit"
 import {
   createRepairEffectivenessReport,
   type RepairCandidateEvaluation,
@@ -63,6 +64,42 @@ function budgetExpired(error: unknown, parent: AbortSignal, attempt: AbortSignal
     (error instanceof ProcessError && error.code === "process_cancelled") ||
     (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError"))
   )
+}
+
+function responseOnlyRepairResult(
+  result: ValidationRunResult,
+  response_observation_ids: ReadonlySet<string>,
+): ValidationRunResult {
+  const cases = result.cases.map((validation_case) => {
+    const series = validation_case.series.filter(({ observation_id }) =>
+      response_observation_ids.has(modelFitSeriesKey(validation_case.case_id, observation_id)),
+    )
+    const errors = [
+      ...validation_case.errors.filter(({ kind }) => kind !== "comparison"),
+      ...series.flatMap(({ errors: series_errors }) => series_errors),
+    ]
+    return {
+      ...validation_case,
+      series,
+      errors,
+      status:
+        validation_case.status === "cancelled"
+          ? ("cancelled" as const)
+          : errors.length === 0 && series.every(({ passed }) => passed)
+            ? ("passed" as const)
+            : ("failed" as const),
+    }
+  })
+  const errors = [
+    ...result.errors.filter(({ kind }) => kind !== "comparison"),
+    ...cases.flatMap(({ errors: case_errors }) => case_errors),
+  ]
+  return {
+    ...result,
+    cases,
+    errors,
+    passed: cases.every(({ status }) => status === "passed") && errors.length === 0,
+  }
 }
 
 export const repairModelStage = defineModelStage({
@@ -138,13 +175,20 @@ export const repairModelStage = defineModelStage({
     ])
     const contract = parseFreshModelContract(contract_value)
     const plan = plan_value as ValidationPlan
+    const response_observation_ids = new Set(
+      plan.cases.flatMap((validation_case) =>
+        validation_case.observations
+          .filter(({ role }) => role !== "stimulus")
+          .map(({ id }) => modelFitSeriesKey(validation_case.id, id)),
+      ),
+    )
     const strategy = services.strategy_registry.require(
       contract.characterization.strategy,
       contract.characterization.family,
     )
     let result = (await readJson(comparison.result_path)) as ValidationRunResult
     let repair_feedback = createModelRepairFeedback(
-      result,
+      responseOnlyRepairResult(result, response_observation_ids),
       undefined,
       comparison.stimulus_causality_failure
         ? { required: true, passed: false, ...comparison.stimulus_causality_failure }
@@ -180,14 +224,19 @@ export const repairModelStage = defineModelStage({
     }
     let best_quality = createCandidateQuality({
       result,
+      included_observation_ids: response_observation_ids,
       viewer_cases: result.cases.map(({ case_id, series }) => ({
         case_id,
         available: series.length > 0,
-        series: series.map(({ passed, metrics }) => ({
-          passed,
-          normalized_max_error: metrics.normalized_max_error,
-          normalized_rmse: metrics.normalized_rmse,
-        })),
+        series: series
+          .filter(({ observation_id }) =>
+            response_observation_ids.has(modelFitSeriesKey(case_id, observation_id)),
+          )
+          .map(({ passed, metrics }) => ({
+            passed,
+            normalized_max_error: metrics.normalized_max_error,
+            normalized_rmse: metrics.normalized_rmse,
+          })),
       })),
     })
     const baseline_quality = best_quality
@@ -306,9 +355,11 @@ export const repairModelStage = defineModelStage({
 
           const candidate_quality = createCandidateQuality({
             result: validation.result,
+            included_observation_ids: response_observation_ids,
             viewer_cases: viewerQualityCasesFromValidation({
               case_ids: plan.cases.map(({ id }) => id),
               viewer_validation_by_case: validation.preview_build.viewer_validation_by_case,
+              included_observation_ids: response_observation_ids,
             }),
           })
           last_evaluated_candidate_ms = Date.now() - candidate_started_at
@@ -329,7 +380,7 @@ export const repairModelStage = defineModelStage({
               "Redacted failure categories from that rejected candidate:",
               formatModelRepairFeedback(
                 createModelRepairFeedback(
-                  validation.result,
+                  responseOnlyRepairResult(validation.result, response_observation_ids),
                   validation.preview_build.viewer_validation_by_case,
                   validation.stimulus_causality,
                   validation.preview_build.viewer_model_errors_by_case,
@@ -367,7 +418,7 @@ export const repairModelStage = defineModelStage({
           rejected_candidate_feedback = ""
           result = validation.result
           repair_feedback = createModelRepairFeedback(
-            validation.result,
+            responseOnlyRepairResult(validation.result, response_observation_ids),
             validation.preview_build.viewer_validation_by_case,
             validation.stimulus_causality,
             validation.preview_build.viewer_model_errors_by_case,

@@ -183,8 +183,9 @@ function parsePassedResult(
   const expected_causality_observations = expected_causality_cases.reduce(
     (count, validation_case) =>
       count +
-      validation_case.observations.filter((observation) =>
-        bound_requirement_ids.has(observation.requirement_id),
+      validation_case.observations.filter(
+        (observation) =>
+          observation.role !== "stimulus" && bound_requirement_ids.has(observation.requirement_id),
       ).length,
     0,
   )

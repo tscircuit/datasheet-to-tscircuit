@@ -1,6 +1,8 @@
 import type { ValidationRunResult } from "../spice-validation"
 
 const PARAMETER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
+const REFERENCE_COORDINATE_PARAMETER_PATTERN =
+  /(?:^|_)(?:sample|point|graph|figure|case|reference|refpoint|fixture|observation)(?:_|\d|$)|(?:^|_)(?:t|time)_\d/i
 const NUMBER_SOURCE = "[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?"
 const PARAMETER_LINE_PATTERN = new RegExp(
   `^(\\s*\\.param\\s+)([A-Za-z_][A-Za-z0-9_]*)(\\s*=\\s*)(${NUMBER_SOURCE})(\\s*(?:[;$].*)?)$`,
@@ -37,6 +39,8 @@ export interface ModelParameterSearchResult {
   readonly best: ModelFitEvaluation
   readonly improvements: readonly ModelFitEvaluation[]
 }
+
+export type ModelParameterFitSelection = "lexicographic" | "balanced_non_regression"
 
 interface ParsedParameterLine {
   readonly line_index: number
@@ -117,8 +121,21 @@ export function replaceModelFitParameters(source: string, values: Readonly<Recor
     .join("\n")
 }
 
-export function scoreModelFitValidation(result: ValidationRunResult): ModelFitScore {
-  const series = result.cases.flatMap((validation_case) => validation_case.series)
+export function modelFitSeriesKey(case_id: string, observation_id: string): string {
+  return `${case_id}\u0000${observation_id}`
+}
+
+export function scoreModelFitValidation(
+  result: ValidationRunResult,
+  options?: { included_series?: ReadonlySet<string> },
+): ModelFitScore {
+  const series = result.cases.flatMap((validation_case) =>
+    validation_case.series.filter(
+      ({ observation_id }) =>
+        !options?.included_series ||
+        options.included_series.has(modelFitSeriesKey(validation_case.case_id, observation_id)),
+    ),
+  )
   const normalized_max_errors = series
     .map(({ metrics }) => metrics.normalized_max_error)
     .filter((value): value is number => typeof value === "number" && Number.isFinite(value))
@@ -145,9 +162,9 @@ export function scoreModelFitValidation(result: ValidationRunResult): ModelFitSc
 export function compareModelFitScores(left: ModelFitScore, right: ModelFitScore): number {
   const fields: Array<[number, number]> = [
     [left.runnable ? 0 : 1, right.runnable ? 0 : 1],
+    [left.failed_series_count, right.failed_series_count],
     [left.worst_normalized_max_error, right.worst_normalized_max_error],
     [left.mean_normalized_rmse, right.mean_normalized_rmse],
-    [left.failed_series_count, right.failed_series_count],
   ]
   for (const [left_value, right_value] of fields) {
     if (left_value < right_value) return -1
@@ -197,6 +214,11 @@ function validateRanges(
     if (!PARAMETER_NAME_PATTERN.test(range.name)) {
       throw new Error(`Invalid SPICE parameter name ${range.name}`)
     }
+    if (REFERENCE_COORDINATE_PARAMETER_PATTERN.test(range.name)) {
+      throw new Error(
+        `Parameter ${range.name} looks tied to a validation sample, graph, case, fixture, or time coordinate; fit only physically meaningful model parameters`,
+      )
+    }
     const normalized = range.name.toUpperCase()
     if (seen.has(normalized)) throw new Error(`Parameter fitting range ${range.name} is duplicated`)
     seen.add(normalized)
@@ -245,6 +267,7 @@ export async function searchModelParameters(input: {
   source: string
   ranges: readonly ModelFitParameterRange[]
   max_evaluations: number
+  selection?: ModelParameterFitSelection
   signal?: AbortSignal
   evaluate: (source: string) => Promise<ModelFitScore>
 }): Promise<ModelParameterSearchResult> {
@@ -271,8 +294,44 @@ export async function searchModelParameters(input: {
   let best_units = [...initial_units]
   improvements.push(initial)
 
+  const baselineRatio = (value: number, baseline: number): number =>
+    baseline === 0 ? (value === 0 ? 1 : Number.MAX_VALUE) : value / baseline
+  const isBaselineNonRegression = (score: ModelFitScore): boolean => {
+    if (!score.runnable || score.failed_series_count > initial.score.failed_series_count) return false
+    const tolerance = 1e-12
+    return (
+      score.worst_normalized_max_error <= initial.score.worst_normalized_max_error * (1 + tolerance) &&
+      score.mean_normalized_rmse <= initial.score.mean_normalized_rmse * (1 + tolerance)
+    )
+  }
+  const compareBalanced = (left: ModelFitScore, right: ModelFitScore): number => {
+    const left_feasible = isBaselineNonRegression(left)
+    const right_feasible = isBaselineNonRegression(right)
+    if (left_feasible !== right_feasible) return left_feasible ? -1 : 1
+    if (!left_feasible) return compareModelFitScores(left, right)
+    if (left.failed_series_count !== right.failed_series_count) {
+      return left.failed_series_count - right.failed_series_count
+    }
+    const left_ratios = [
+      baselineRatio(left.worst_normalized_max_error, initial.score.worst_normalized_max_error),
+      baselineRatio(left.mean_normalized_rmse, initial.score.mean_normalized_rmse),
+    ]
+    const right_ratios = [
+      baselineRatio(right.worst_normalized_max_error, initial.score.worst_normalized_max_error),
+      baselineRatio(right.mean_normalized_rmse, initial.score.mean_normalized_rmse),
+    ]
+    const left_worst_ratio = Math.max(...left_ratios)
+    const right_worst_ratio = Math.max(...right_ratios)
+    if (left_worst_ratio !== right_worst_ratio) return left_worst_ratio - right_worst_ratio
+    const left_mean_ratio = (left_ratios[0]! + left_ratios[1]!) / 2
+    const right_mean_ratio = (right_ratios[0]! + right_ratios[1]!) / 2
+    if (left_mean_ratio !== right_mean_ratio) return left_mean_ratio - right_mean_ratio
+    return compareModelFitScores(left, right)
+  }
+  const compare = input.selection === "balanced_non_regression" ? compareBalanced : compareModelFitScores
+
   const accept = (candidate: ModelFitEvaluation, units: readonly number[]) => {
-    if (compareModelFitScores(candidate.score, best.score) >= 0) return
+    if (compare(candidate.score, best.score) >= 0) return
     best = candidate
     best_units = [...units]
     improvements.push(candidate)
