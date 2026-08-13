@@ -8,10 +8,16 @@ import type { ValidationPlan, ValidationRunResult } from "../../spice-validation
 import {
   compareCandidateQuality,
   createCandidateQuality,
+  formatRejectedCandidateQualityFeedback,
   viewerQualityCasesFromValidation,
 } from "../candidate-quality"
 import { type CandidateValidationResult, validateCandidate } from "../candidate-validation"
 import { generateRepairCandidate, type StoredRepairCandidate } from "../repair-candidate"
+import {
+  createRepairEffectivenessReport,
+  type RepairCandidateEvaluation,
+  writeRepairEffectivenessReport,
+} from "../repair-effectiveness"
 import {
   appendModelLog,
   createModelRepairFeedback,
@@ -112,7 +118,16 @@ export const repairModelStage = defineModelStage({
           repair_elapsed_ms: 0,
           revision: comparison.revision,
         },
-        metrics: { repair_attempts: 0, repair_elapsed_ms: 0 },
+        metrics: {
+          repair_attempts: 0,
+          repair_elapsed_ms: 0,
+          repair_promoted_candidates: 0,
+          repair_rejected_candidates: 0,
+          repair_quality_improved: false,
+          repair_revision_changed: false,
+          repair_baseline_failed_cases: 0,
+          repair_final_failed_cases: 0,
+        },
       }
     }
 
@@ -174,6 +189,33 @@ export const repairModelStage = defineModelStage({
         })),
       })),
     })
+    const baseline_quality = best_quality
+    const candidate_evaluations: RepairCandidateEvaluation[] = []
+    let rejected_candidate_feedback = ""
+
+    const createEffectivenessArtifact = async (repair_elapsed_ms: number) => {
+      const effectiveness_path = join(debug_dir, "repair-effectiveness.json")
+      const report = createRepairEffectivenessReport({
+        baseline_revision: comparison.revision,
+        final_revision: previous_candidate.revision,
+        baseline_quality,
+        final_quality: best_quality,
+        attempted_candidate_count: attempted_repairs,
+        repair_elapsed_ms,
+        repair_budget_ms: initial_repair_budget_ms,
+        candidates: candidate_evaluations,
+      })
+      await writeRepairEffectivenessReport({ path: effectiveness_path, report })
+      return {
+        report,
+        artifact: await modelArtifact({
+          id: "repair_effectiveness",
+          path: effectiveness_path,
+          media_type: "application/json",
+          role: "evaluation",
+        }),
+      }
+    }
 
     try {
       while (true) {
@@ -206,7 +248,9 @@ export const repairModelStage = defineModelStage({
               evidence_dir: comparison.evidence_dir,
               previous: previous_candidate,
               strategy_guidance: strategy.guidance,
-              feedback: formatModelRepairFeedback(repair_feedback),
+              feedback: [formatModelRepairFeedback(repair_feedback), rejected_candidate_feedback]
+                .filter(Boolean)
+                .join("\n\n"),
               signal: attempt_signal,
               use_openai: context.use_openai,
               agent_client: services.agent_client,
@@ -265,7 +309,18 @@ export const repairModelStage = defineModelStage({
             }),
           })
           const improved = validation.passed || compareCandidateQuality(candidate_quality, best_quality) < 0
+          candidate_evaluations.push({
+            attempt: attempted_repairs,
+            target: candidate.value.diagnosis.target,
+            revision: candidate.value.manifest.revision,
+            outcome: improved ? "promoted" : "rejected",
+            quality: candidate_quality,
+          })
           if (!improved) {
+            rejected_candidate_feedback = formatRejectedCandidateQualityFeedback({
+              candidate: candidate_quality,
+              incumbent: best_quality,
+            })
             // The model, TSX, diagnosis, and agent trace are sufficient to
             // reproduce a rejected repair. Its multi-megabyte simulation/viewer
             // bundle is neither live nor consumed by a later stage, so retaining
@@ -294,6 +349,7 @@ export const repairModelStage = defineModelStage({
             signal: attempt_signal,
           })
           best_quality = candidate_quality
+          rejected_candidate_feedback = ""
           result = validation.result
           repair_feedback = createModelRepairFeedback(
             validation.result,
@@ -319,6 +375,7 @@ export const repairModelStage = defineModelStage({
 
           if (validation.passed) {
             const repair_elapsed_ms = Date.now() - repair_started_at
+            const effectiveness = await createEffectivenessArtifact(repair_elapsed_ms)
             return {
               status: "completed",
               output: {
@@ -347,8 +404,18 @@ export const repairModelStage = defineModelStage({
                   media_type: "application/json",
                   role: "debug",
                 }),
+                effectiveness.artifact,
               ],
-              metrics: { repair_attempts: attempted_repairs, repair_elapsed_ms },
+              metrics: {
+                repair_attempts: attempted_repairs,
+                repair_elapsed_ms,
+                repair_promoted_candidates: effectiveness.report.promoted_candidate_count,
+                repair_rejected_candidates: effectiveness.report.rejected_candidate_count,
+                repair_quality_improved: effectiveness.report.quality_improved,
+                repair_revision_changed: effectiveness.report.revision_changed,
+                repair_baseline_failed_cases: baseline_quality.failed_case_count,
+                repair_final_failed_cases: best_quality.failed_case_count,
+              },
             }
           }
         } finally {
@@ -360,6 +427,7 @@ export const repairModelStage = defineModelStage({
     }
 
     const repair_elapsed_ms = Date.now() - repair_started_at
+    const effectiveness = await createEffectivenessArtifact(repair_elapsed_ms)
     const quality_message =
       `Repair completed its ${Math.ceil(initial_repair_budget_ms / 60_000)} minute budget after ${attempted_repairs} candidate(s), but the best model and TSX remain outside the validation target.\n` +
       formatModelRepairFeedback(repair_feedback)
@@ -403,7 +471,17 @@ export const repairModelStage = defineModelStage({
           retryable: false,
         },
       ],
-      metrics: { repair_attempts: attempted_repairs, repair_elapsed_ms },
+      artifacts: [effectiveness.artifact],
+      metrics: {
+        repair_attempts: attempted_repairs,
+        repair_elapsed_ms,
+        repair_promoted_candidates: effectiveness.report.promoted_candidate_count,
+        repair_rejected_candidates: effectiveness.report.rejected_candidate_count,
+        repair_quality_improved: effectiveness.report.quality_improved,
+        repair_revision_changed: effectiveness.report.revision_changed,
+        repair_baseline_failed_cases: baseline_quality.failed_case_count,
+        repair_final_failed_cases: best_quality.failed_case_count,
+      },
     }
   },
 })
