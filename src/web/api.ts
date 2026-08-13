@@ -148,7 +148,11 @@ export async function deleteJob(job_id: string): Promise<void> {
 
 export type JobFileKind =
   | "component"
+  | "component_tsx"
+  | "component_kicad"
   | "typical_application"
+  | "typical_application_tsx"
+  | "typical_application_kicad"
   | "log"
   | "component_evidence"
   | "footprint_plan"

@@ -196,7 +196,7 @@ async function readSafeJobFile(
   }
 }
 
-async function readBaseComponentSource(
+export async function readBaseComponentSource(
   job_dir: string,
   options: { allow_legacy_index_fallback: boolean },
 ): Promise<Uint8Array<ArrayBuffer> | undefined> {

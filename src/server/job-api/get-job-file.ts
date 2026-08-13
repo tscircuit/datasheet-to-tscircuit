@@ -1,5 +1,7 @@
 import { JobApiContext } from "./job-api-context"
 import { errorResponse, getJobId } from "./job-api-responses"
+import { isPackagedJobFileKind } from "./create-job-download-package"
+import { getJobDownloadResponse } from "./get-job-download-response"
 import { resolveJobFileArtifact } from "./resolve-job-file-artifact"
 
 export async function getJobFile(request_url: URL, context: JobApiContext): Promise<Response> {
@@ -15,6 +17,10 @@ export async function getJobFile(request_url: URL, context: JobApiContext): Prom
       message: `No job exists for ${job_id}.`,
       status: 404,
     })
+  }
+
+  if (isPackagedJobFileKind(file_kind)) {
+    return getJobDownloadResponse({ request_url, context, job_id, job_dir, file_kind })
   }
 
   let resolution: Awaited<ReturnType<typeof resolveJobFileArtifact>>
