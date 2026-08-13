@@ -12,6 +12,7 @@ import {
   viewerQualityCasesFromValidation,
 } from "../candidate-quality"
 import { type CandidateValidationResult, validateCandidate } from "../candidate-validation"
+import { hasRepairCandidateBudget } from "../repair-budget"
 import { generateRepairCandidate, type StoredRepairCandidate } from "../repair-candidate"
 import {
   createRepairEffectivenessReport,
@@ -192,6 +193,7 @@ export const repairModelStage = defineModelStage({
     const baseline_quality = best_quality
     const candidate_evaluations: RepairCandidateEvaluation[] = []
     let rejected_candidate_feedback = ""
+    let last_evaluated_candidate_ms: number | undefined
 
     const createEffectivenessArtifact = async (repair_elapsed_ms: number) => {
       const effectiveness_path = join(debug_dir, "repair-effectiveness.json")
@@ -222,9 +224,10 @@ export const repairModelStage = defineModelStage({
         const live_run = services.model_run_store.getModelRun(context.model_run_id)
         const repair_budget_ms = live_run?.repair_budget_ms ?? initial_repair_budget_ms
         const elapsed_ms = Date.now() - repair_started_at
-        if (elapsed_ms >= repair_budget_ms) break
-        attempted_repairs += 1
         const remaining_ms = repair_budget_ms - elapsed_ms
+        if (!hasRepairCandidateBudget({ remaining_ms, last_evaluated_candidate_ms })) break
+        const candidate_started_at = Date.now()
+        attempted_repairs += 1
         const attempt_budget = createRepairBudgetSignal({ parent: signal, remaining_ms })
         const attempt_signal = attempt_budget.signal
         try {
@@ -308,6 +311,7 @@ export const repairModelStage = defineModelStage({
               viewer_validation_by_case: validation.preview_build.viewer_validation_by_case,
             }),
           })
+          last_evaluated_candidate_ms = Date.now() - candidate_started_at
           const improved = validation.passed || compareCandidateQuality(candidate_quality, best_quality) < 0
           candidate_evaluations.push({
             attempt: attempted_repairs,
@@ -317,10 +321,21 @@ export const repairModelStage = defineModelStage({
             quality: candidate_quality,
           })
           if (!improved) {
-            rejected_candidate_feedback = formatRejectedCandidateQualityFeedback({
-              candidate: candidate_quality,
-              incumbent: best_quality,
-            })
+            rejected_candidate_feedback = [
+              formatRejectedCandidateQualityFeedback({
+                candidate: candidate_quality,
+                incumbent: best_quality,
+              }),
+              "Redacted failure categories from that rejected candidate:",
+              formatModelRepairFeedback(
+                createModelRepairFeedback(
+                  validation.result,
+                  validation.preview_build.viewer_validation_by_case,
+                  validation.stimulus_causality,
+                  validation.preview_build.viewer_model_errors_by_case,
+                ),
+              ),
+            ].join("\n")
             // The model, TSX, diagnosis, and agent trace are sufficient to
             // reproduce a rejected repair. Its multi-megabyte simulation/viewer
             // bundle is neither live nor consumed by a later stage, so retaining
@@ -429,7 +444,7 @@ export const repairModelStage = defineModelStage({
     const repair_elapsed_ms = Date.now() - repair_started_at
     const effectiveness = await createEffectivenessArtifact(repair_elapsed_ms)
     const quality_message =
-      `Repair completed its ${Math.ceil(initial_repair_budget_ms / 60_000)} minute budget after ${attempted_repairs} candidate(s), but the best model and TSX remain outside the validation target.\n` +
+      `Repair completed within its ${Math.ceil(initial_repair_budget_ms / 60_000)} minute budget after ${attempted_repairs} candidate(s), but the best model and TSX remain outside the validation target.\n` +
       formatModelRepairFeedback(repair_feedback)
     const quality_hint = `The best complete candidate remains visible. Repair used ${Math.ceil(repair_elapsed_ms / 1_000)} seconds without changing any reference artifact.`
     await appendModelLog(
