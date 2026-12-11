@@ -11,6 +11,15 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  // Keep the server-only native SVG renderer out of Runframe's browser bundle.
+  optimizeDeps: {
+    exclude: ["@resvg/resvg-js"],
+  },
+  build: {
+    rollupOptions: {
+      external: ["@resvg/resvg-js"],
+    },
+  },
   server: {
     port: 5173,
     watch: {

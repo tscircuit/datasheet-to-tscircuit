@@ -11,7 +11,7 @@ import {
   getSourceRuntimeAnalogCircuitJson,
   hasRunnableAnalogPreviewBundle,
   hasRunnableAnalogSimulation,
-  MODEL_ANALOG_ONLY_TABS,
+  MODEL_SIMULATION_ONLY_TABS,
   MODEL_SCHEMATIC_CODE_TABS,
   ModelLivePreview,
   ReferenceGraph,
@@ -30,7 +30,7 @@ test("the code tab keeps a stable Circuit JSON reference while live previews upd
   ).toBe(previous_circuit_json)
   expect(
     getRunframeCircuitJson({
-      active_tab: "analog_simulation",
+      active_tab: "simulation",
       live_circuit_json,
       code_tab_circuit_json: previous_circuit_json,
     }),
@@ -56,8 +56,8 @@ test("the code tab uses live Circuit JSON until it has captured a snapshot", () 
 
 test("the TSX area separates schematic/code from graph-only analog simulation", () => {
   expect(MODEL_SCHEMATIC_CODE_TABS).toEqual(["code", "schematic"])
-  expect(MODEL_ANALOG_ONLY_TABS).toEqual(["analog_simulation"])
-  expect(MODEL_ANALOG_ONLY_TABS).not.toContain("schematic")
+  expect(MODEL_SIMULATION_ONLY_TABS).toEqual(["simulation"])
+  expect(MODEL_SIMULATION_ONLY_TABS).not.toContain("schematic")
 })
 
 test("the analog viewer requires a completed tscircuit transient waveform", () => {
