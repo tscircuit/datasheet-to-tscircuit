@@ -49,7 +49,7 @@ const SourceRunFrame = lazy(async () => {
 })
 
 export const MODEL_SCHEMATIC_CODE_TABS: TabId[] = ["code", "schematic"]
-export const MODEL_ANALOG_ONLY_TABS: TabId[] = ["analog_simulation"]
+export const MODEL_SIMULATION_ONLY_TABS: TabId[] = ["simulation"]
 
 type ModelReferenceKind = "curve" | "target" | "bounds"
 
@@ -280,11 +280,9 @@ function ModelCircuitPreview({
               <CircuitJsonPreview
                 circuitJson={analog_circuit_json}
                 code={preview?.code}
-                availableTabs={MODEL_ANALOG_ONLY_TABS}
-                defaultActiveTab="analog_simulation"
-                defaultTab="analog_simulation"
+                availableTabs={MODEL_SIMULATION_ONLY_TABS}
+                defaultActiveTab="simulation"
                 showJsonTab={false}
-                hideSchematicInAnalogSimulation
                 showRenderLogTab={false}
                 showFileMenu={false}
                 allowSelectingVersion={false}
