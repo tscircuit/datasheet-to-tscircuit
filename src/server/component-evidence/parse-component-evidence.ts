@@ -216,7 +216,19 @@ export function parseComponentEvidence(value: unknown): ComponentEvidence {
       if (!isRecord(pin.electrical_attributes)) {
         throw new Error(`${label}.electrical_attributes must be an object`)
       }
-      assertOnlyKeys(pin.electrical_attributes, ["open_drain"], `${label}.electrical_attributes`)
+      assertOnlyKeys(
+        pin.electrical_attributes,
+        ["open_drain", "should_have_decoupling_capacitor"],
+        `${label}.electrical_attributes`,
+      )
+      if (
+        pin.electrical_attributes.should_have_decoupling_capacitor !== undefined &&
+        pin.electrical_attributes.should_have_decoupling_capacitor !== true
+      ) {
+        throw new Error(
+          `${label}.electrical_attributes.should_have_decoupling_capacitor must be true or omitted`,
+        )
+      }
       if (
         pin.electrical_attributes.open_drain !== undefined &&
         typeof pin.electrical_attributes.open_drain !== "boolean"
@@ -241,6 +253,9 @@ export function parseComponentEvidence(value: unknown): ComponentEvidence {
         ? {}
         : {
             electrical_attributes: {
+              ...(pin.electrical_attributes.should_have_decoupling_capacitor === true
+                ? { should_have_decoupling_capacitor: true }
+                : {}),
               ...(typeof pin.electrical_attributes.open_drain === "boolean"
                 ? { open_drain: pin.electrical_attributes.open_drain }
                 : {}),

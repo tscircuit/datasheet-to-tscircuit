@@ -9,6 +9,11 @@ import {
   parseComponentFootprintCatalog,
   parseComponentEvidence,
 } from "../../component-evidence"
+import {
+  applyDecouplingRequirements,
+  type DecouplingRequirement,
+} from "../../component-evidence/decoupling-requirements"
+import { extractDecouplingRequirements } from "../extract-decoupling-requirements"
 import { createComponentSchematicPlan } from "../../component-schematic-plan"
 import { runAgentArtifactStage, type AgentArtifactAttempt } from "../../infrastructure/agent"
 import {
@@ -137,6 +142,7 @@ export const extractEvidenceStage = defineComponentStage({
     const extension = join(import.meta.dir, "../../infrastructure/agent/image-read-extension.ts")
     let attempt: AgentArtifactAttempt<ExtractedEvidence>
     let committed_evidence_dir: string | undefined
+    const decoupling_cache: Array<{ fingerprint: string; requirements: DecouplingRequirement[] }> = []
     const footprint_observation_cache: Array<{
       fingerprint: string
       observation: FootprintGeometryObservation
@@ -188,7 +194,41 @@ export const extractEvidenceStage = defineComponentStage({
         },
         validate: async (workspace, outer_attempt) => {
           const extracted_catalog = await readExtractedFootprintCatalog(workspace)
-          const component_footprint_catalog = extracted_catalog.component_footprint_catalog
+          const extracted_footprints = extracted_catalog.component_footprint_catalog
+          const decoupling_fingerprint = observationFingerprint({
+            pdf_sha256: createHash("sha256")
+              .update(await Bun.file(join(workspace, "datasheet.pdf")).bytes())
+              .digest("hex"),
+            pins: extracted_footprints.footprints.map((footprint) => ({
+              footprint_id: footprint.footprint_id,
+              part_number: footprint.component_evidence.part_number,
+              ordering_code: footprint.component_evidence.ordering_code,
+              package: footprint.component_evidence.package,
+              pinout: footprint.component_evidence.pinout,
+            })),
+          })
+          let decoupling = decoupling_cache.find((entry) => entry.fingerprint === decoupling_fingerprint)
+          if (!decoupling) {
+            decoupling = {
+              fingerprint: decoupling_fingerprint,
+              requirements: await extractDecouplingRequirements({
+                workspace,
+                catalog: extracted_footprints,
+                agent_client: services.agent_client,
+                process_runner: services.process_runner,
+                use_openai: context.use_openai,
+                signal,
+                debug_dir: join(debug_dir, "decoupling-requirements"),
+                on_output: (stream, message) =>
+                  appendJobLog(services.job_store, context.job_id, stream, message),
+              }),
+            }
+            decoupling_cache.push(decoupling)
+          }
+          const component_footprint_catalog = applyDecouplingRequirements(
+            extracted_footprints,
+            decoupling.requirements,
+          )
           const canonicalization_count = extracted_catalog.canonicalization_count
           const missing_land_patterns = getMissingLandPatternHints({
             catalog: component_footprint_catalog,

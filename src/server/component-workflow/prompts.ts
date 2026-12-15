@@ -172,7 +172,8 @@ Use each catalog entry's exact ordering code (or part number), complete pin
 labels, and its server-derived PCB-top pad geometry and schematic arrangement.
 Do not recalculate or simplify the supplied plans. Map
 power_input to requiresPower, power_output to
-providesPower, ground to requiresGround, and documented open-drain pins to both
+providesPower, ground to requiresGround, documented should_have_decoupling_capacitor to
+shouldHaveDecouplingCapacitor, and documented open-drain pins to both
 open-drain attributes. Preserve punctuation-bearing labels as safe aliases such
 as IN_NEG/IN_POS plus source comments. Do not disable placement, routing, or DRC.
 The chip API accepts only numeric pinLabels keys. Follow each variant's

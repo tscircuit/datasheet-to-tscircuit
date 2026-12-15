@@ -36,6 +36,7 @@ export interface PinEvidence {
   role: SchematicPinRole
   electrical_attributes?: {
     open_drain?: boolean
+    should_have_decoupling_capacitor?: true
   }
   description?: string
   sources: EvidenceSource[]

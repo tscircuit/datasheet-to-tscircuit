@@ -71,6 +71,7 @@ export function getPinoutEvidenceErrors(
       requires_power: pin.role === "power_input",
       provides_power: pin.role === "power_output",
       requires_ground: pin.role === "ground",
+      should_have_decoupling_capacitor: pin.electrical_attributes?.should_have_decoupling_capacitor === true,
     } as const
     for (const [attribute, expected] of Object.entries(expected_attributes)) {
       const actual = port[attribute] === true

@@ -51,6 +51,8 @@ and typical-application registries. `model-workflow/model-pipeline.ts` contains
 the authoritative SPICE registry. There is no dynamic stage discovery or phase
 dispatch by method name.
 
+The component evidence stage uses a separate, narrowly scoped agent pass for documented supply-to-ground capacitor intent. This pass receives the parsed physical supply pins, verifies verbatim quotations with Poppler on the cited PDF pages, and merges only accepted facts into the same immutable evidence revision. Pinouts, geometry, application settings and capacitor sizing are outside that pass.
+
 ## Typed stage protocol
 
 A pipeline definition has a stable snake-case ID and an ordered list of typed

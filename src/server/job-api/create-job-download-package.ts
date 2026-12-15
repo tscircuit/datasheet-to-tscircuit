@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto"
+import { createComponentDatasheetRecords } from "../component-workflow/component-datasheet-records"
+import { readCommittedEvidenceSnapshot } from "../component-workflow/evidence-commit"
+import { parseApprovedFootprintCatalogSnapshot } from "../component-workflow/stage-helpers"
+import { getPinoutEvidenceErrors } from "../component-evidence"
 import type { CircuitJson } from "circuit-json"
 import { convertCircuitJsonToAltiumZip } from "circuit-json-to-altium"
 import {
@@ -367,6 +372,30 @@ export async function createJobDownloadPackage(input: {
   const zip = new JSZip()
   if (input.file_kind === "component_tsx") {
     addComponentSources({ zip, sources: component_sources })
+    const evidence = await readCommittedEvidenceSnapshot(input.job_dir)
+    const source_matches =
+      (component_sources.wrapper_source ?? component_sources.base_source) === input.job.component_code
+    if (evidence && evidence.version !== 1 && source_matches) {
+      const catalog = parseApprovedFootprintCatalogSnapshot(evidence)
+      const variants = componentCircuitVariants(input.job)
+      const pinouts_match = catalog.footprints.every((footprint) => {
+        const published =
+          variants.find((variant) => variant.footprint_id === footprint.footprint_id) ??
+          (catalog.footprints.length === 1 && variants.length === 1 ? variants[0] : undefined)
+        return (
+          published &&
+          getPinoutEvidenceErrors(footprint.component_evidence, published.circuit_json).length === 0
+        )
+      })
+      // A retry can commit new evidence while the previous component is still downloadable.
+      if (pinouts_match) {
+        for (const file of createComponentDatasheetRecords({
+          catalog,
+          source_pdf_sha256: createHash("sha256").update(evidence.source_pdf).digest("hex"),
+        }))
+          zip.file(file.path, file.content)
+      }
+    }
     return {
       artifact_bytes: await generateZip(zip),
       content_type: "application/zip",

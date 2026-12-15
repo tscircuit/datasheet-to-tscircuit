@@ -91,6 +91,10 @@ test:
 bun run test:docker
 ```
 
+Component extraction includes a focused supply-capacitor pass after the physical pin map is parsed. It adds only documented supply-to-ground decoupling intent, verifies each quoted manufacturer passage against the cited PDF page, and leaves uncertain or conditional requirements unknown. Existing build validation checks that the generated component preserves accepted intent.
+
+The component TSX download also includes metadata-only `datasheets/<slug>/datasheet.json`, `pins.json` and retained source evidence for unambiguous part identities when the published source and pin data agree with the committed evidence. These records use the existing datasheet-database validation/sync workflow; the export does not publish them or claim API readback verification.
+
 ## Debug a run
 
 Start with the streamed logs in the UI. The Component, Typical application, and
