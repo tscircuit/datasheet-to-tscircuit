@@ -30,6 +30,15 @@ function expectedTransientTimestamps(input: {
   step_ms: number
   stop_ms: number
 }): number[] {
+  if (
+    !Number.isFinite(input.start_ms) ||
+    !Number.isFinite(input.step_ms) ||
+    !Number.isFinite(input.stop_ms) ||
+    input.step_ms <= 0 ||
+    input.stop_ms < input.start_ms
+  ) {
+    return []
+  }
   const duration = input.stop_ms - input.start_ms
   const regular_sample_count = Math.floor(duration / input.step_ms + 1e-9) + 1
   const timestamps = Array.from({ length: regular_sample_count }, (_, index) =>
@@ -86,8 +95,10 @@ export function normalizeTransientBoundaryPoint(
     !Number.isFinite(start_ms) ||
     typeof step_ms !== "number" ||
     !Number.isFinite(step_ms) ||
+    step_ms <= 0 ||
     typeof stop_ms !== "number" ||
-    !Number.isFinite(stop_ms)
+    !Number.isFinite(stop_ms) ||
+    stop_ms < start_ms
   ) {
     return points
   }
@@ -147,7 +158,9 @@ export function validateTransientGraphTiming(input: {
   if (
     !spiceSerializedMillisecondsApproximatelyEqual(input.graph.start_time_ms, expected_start_ms) ||
     !spiceSerializedMillisecondsApproximatelyEqual(input.graph.time_per_step, expected_step_ms) ||
-    !spiceSerializedMillisecondsApproximatelyEqual(input.graph.end_time_ms, expected_stop_ms)
+    !spiceSerializedMillisecondsApproximatelyEqual(input.graph.end_time_ms, expected_stop_ms) ||
+    (input.graph.time_per_step as number) <= 0 ||
+    (input.graph.end_time_ms as number) < (input.graph.start_time_ms as number)
   ) {
     return [
       simulatorError(

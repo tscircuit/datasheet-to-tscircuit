@@ -167,6 +167,9 @@ function scoreCurve(
 ): ValidationSeriesResult {
   const reference = observation.reference
   if (reference.type !== "curve") throw new Error("Curve scorer received a non-curve reference")
+  if (reference.points.length === 0) {
+    return failureResult(observation, points, "empty_reference_curve", "Reference curve contains no points")
+  }
   const ordered = points
     .map((point, index) => ({ point, index }))
     .sort((a, b) => a.point.x - b.point.x || a.index - b.index)

@@ -13,13 +13,25 @@ export function sha256(value: string | Uint8Array): string {
 }
 
 export function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) => {
+        const serialized = canonicalJson(item)
+        return serialized === undefined ? "null" : serialized
+      })
+      .join(",")}]`
+  }
   if (typeof value === "object" && value !== null) {
     const record = value as Record<string, unknown>
-    return `{${Object.keys(record)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-      .join(",")}}`
+    const entries: string[] = []
+    for (const key of Object.keys(record).sort()) {
+      const entry_value = record[key]
+      if (entry_value === undefined) continue
+      const serialized = canonicalJson(entry_value)
+      if (serialized === undefined) continue
+      entries.push(`${JSON.stringify(key)}:${serialized}`)
+    }
+    return `{${entries.join(",")}}`
   }
   return JSON.stringify(value)
 }
