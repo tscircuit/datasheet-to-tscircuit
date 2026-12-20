@@ -5,6 +5,7 @@ import {
   validateTransientGraphTiming,
 } from "../src/server/modeling/viewer-simulation/timing"
 import { scoreObservation } from "../src/server/spice-validation/scoring"
+import type { CircuitRecord } from "../src/server/modeling/viewer-simulation/types"
 import type { ValidationCase, ValidationObservation } from "../src/server/spice-validation/types"
 
 test("canonicalJson omits undefined object properties and encodes undefined array elements as null", () => {
@@ -31,7 +32,7 @@ test("normalizeTransientBoundaryPoint and validateTransientGraphTiming guard non
       start_time_ms: 0,
       time_per_step: 0,
       end_time_ms: 1e-8,
-    }),
+    } as unknown as CircuitRecord),
   ).toEqual(points)
 
   const timing_errors = validateTransientGraphTiming({
@@ -42,7 +43,7 @@ test("normalizeTransientBoundaryPoint and validateTransientGraphTiming guard non
       time_per_step: 0,
       end_time_ms: 1e-8,
       timestamps_ms: [0, 1e-8],
-    },
+    } as unknown as CircuitRecord,
   })
   expect(timing_errors).toHaveLength(1)
   expect(timing_errors[0]?.code).toBe("viewer_waveform_timing_mismatch")
